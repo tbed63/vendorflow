@@ -44106,6 +44106,10 @@ function vfProposalEditFormHTML(review){
         </select>
       </label>
 
+            <div class="vf-proposal-split-row" data-split-button ${['charge','expense'].includes(currentType)?'hidden':''}>
+        <button type="button" class="vf-secondary-button" data-split-proposal="${esc(review.id)}">Split between students</button>
+        <small>Paid for more than one student? Split it instead of choosing one.</small>
+      </div>
       <label class="vf-field-label" data-student-field-label ${['income','expense'].includes(currentType)?'hidden':''}><span>Student</span>
         <select class="input" data-proposal-field="studentId">
           <option value="">Choose a student…</option>
@@ -44158,8 +44162,7 @@ function vfProposalEditFormHTML(review){
         <input class="input" data-proposal-field="memo" value="${esc(f.memo||'')}">
       </label>
       <div class="vf-review-actions">
-        <button type="button" class="primary" data-submit-proposal-edit="${esc(review.id)}">Save &amp; Approve</button>
-        <button type="button" class="vf-secondary-button" data-split-proposal="${esc(review.id)}" data-split-button ${['charge','expense'].includes(currentType)?'hidden':''}>Split between students</button>
+                <button type="button" class="primary" data-submit-proposal-edit="${esc(review.id)}">Save &amp; Approve</button>
         <button type="button" class="vf-secondary-button" data-cancel-proposal-edit="${esc(review.id)}">Cancel</button>
         <button type="button" class="vf-secondary-button" data-dismiss-proposal="${esc(review.id)}">Dismiss</button>
       </div>
