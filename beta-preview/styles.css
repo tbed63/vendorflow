@@ -11935,3 +11935,23 @@ table,
 .vf-group-emails{margin-top:16px;padding-top:12px;border-top:1px solid rgba(15,23,42,.08)}
 .vf-group-emails > strong{display:block;margin-bottom:4px}
 .vf-template-group-note{font-size:12px;margin:6px 0 0}
+
+
+/* "Split between students" sits right above the Student chooser on an
+   emailed payment's form, so it reads as the alternative to picking
+   one student. */
+.vf-proposal-split-row{
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px 12px;
+  margin:4px 0 10px;
+}
+
+.vf-proposal-split-row small{
+  color:#66757D;
+}
+
+.vf-proposal-split-row[hidden]{
+  display:none;
+}
