@@ -27890,12 +27890,44 @@ function vfSplitPaymentProposal(reviewId){
     return;
   }
 
-  const fields=
-    review.proposalFields || {};
-
+    /*
+   * The card may be open as the edit form -- it always is when
+   * VendorFlow could not tell which student the payment is for, which
+   * is exactly the parent-paying-for-two case. Use what the vendor
+   * typed there (amount, payer, date, note, a student if chosen) over
+   * what was read from the email.
+   */
+  const form=
+    document
+      .querySelector(`[data-submit-proposal-edit="${CSS.escape(reviewId)}"]`)
+      ?.closest('.vf-proposal-edit-form');
+  const typed={};
+  form
+    ?.querySelectorAll('[data-proposal-field]')
+    .forEach(input=>{
+      const key=input.dataset.proposalField;
+      const value=String(input.value||'').trim();
+      if(
+        ['amount','payer','date','memo','studentId'].includes(key) &&
+        value &&
+        value!==VF_ADD_STUDENT_OPTION
+      ){
+        typed[key]=key==='amount' ? Number(value) : value;
+      }
+    });
+  if(typed.studentId){
+    const chosen=
+      students.find(student=>student.id===typed.studentId);
+    typed.studentName=chosen?.studentName||'';
+  }
+  const fields={
+    ...(review.proposalFields || {}),
+    ...typed
+  };
   const total=
-    proposalDisplayAmount(fields);
-
+    typed.amount>0
+      ? typed.amount
+      : proposalDisplayAmount(fields);
   const guessed=
     students.find(student=>student.id===fields.studentId) ||
     (
@@ -44122,12 +44154,12 @@ function vfProposalEditFormHTML(review){
         <input class="input" type="date" data-proposal-field="date" value="${esc(f.date||'')}">
       </label>
 
-      <label class="vf-field-label"><span>Note</span>
+            <label class="vf-field-label"><span>Note</span>
         <input class="input" data-proposal-field="memo" value="${esc(f.memo||'')}">
       </label>
-
       <div class="vf-review-actions">
         <button type="button" class="primary" data-submit-proposal-edit="${esc(review.id)}">Save &amp; Approve</button>
+        <button type="button" class="vf-secondary-button" data-split-proposal="${esc(review.id)}" data-split-button ${['charge','expense'].includes(currentType)?'hidden':''}>Split between students</button>
         <button type="button" class="vf-secondary-button" data-cancel-proposal-edit="${esc(review.id)}">Cancel</button>
         <button type="button" class="vf-secondary-button" data-dismiss-proposal="${esc(review.id)}">Dismiss</button>
       </div>
@@ -45553,7 +45585,7 @@ function renderReviews(force){
                   <div class="vf-review-actions">
                     <button type="button" class="primary" data-approve-proposal="${esc(review.id)}">Approve</button>
                     <button type="button" class="vf-secondary-button" data-edit-proposal="${esc(review.id)}">Edit and approve</button>
-                    ${shownType==='payment'
+                                        ${shownType==='payment' || shownType==='income'
                       ? `<button type="button" class="vf-secondary-button" data-split-proposal="${esc(review.id)}">Split between students</button>`
                       : ''}
                     <button type="button" class="vf-secondary-button" data-dismiss-proposal="${esc(review.id)}">Dismiss</button>
@@ -46841,7 +46873,8 @@ function renderReviews(force){
         show('[data-service-field-label]', !noStudent);
         show('[data-category-field-label]',type==='income');
         show('[data-expense-category-field-label]',type==='expense');
-        show('[data-paidto-field-label]',type==='expense');
+                show('[data-paidto-field-label]',type==='expense');
+        show('[data-split-button]',type==='payment' || type==='income');
 
         const incomplete=
           form.closest('.vf-email-proposal')
