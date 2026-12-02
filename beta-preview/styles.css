@@ -11955,3 +11955,6 @@ table,
 .vf-proposal-split-row[hidden]{
   display:none;
 }
+
+.vf-proposal-edit-message{margin-top:10px;padding:10px 12px;border-radius:10px;background:#fff1f0;border:1px solid #fecdca;color:#b42318;font-weight:600;}
+.vf-proposal-edit-message[hidden]{display:none;}
