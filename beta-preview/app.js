@@ -44033,10 +44033,11 @@ function vfProposalEditFormHTML(review){
           <button type="button" class="primary" data-submit-proposal-edit="${esc(review.id)}">Save &amp; Approve</button>
           <button type="button" class="vf-secondary-button" data-cancel-proposal-edit="${esc(review.id)}">Cancel</button>
           <button type="button" class="vf-secondary-button" data-dismiss-proposal="${esc(review.id)}">Dismiss</button>
-        </div>
-
       </div>
-    `;
+        <div class="vf-proposal-edit-message" data-proposal-edit-message role="alert" hidden></div>
+
+    </div>
+  `;
   }
 
   const chosenType=
@@ -44166,6 +44167,7 @@ function vfProposalEditFormHTML(review){
         <button type="button" class="vf-secondary-button" data-cancel-proposal-edit="${esc(review.id)}">Cancel</button>
         <button type="button" class="vf-secondary-button" data-dismiss-proposal="${esc(review.id)}">Dismiss</button>
       </div>
+        <div class="vf-proposal-edit-message" data-proposal-edit-message role="alert" hidden></div>
 
     </div>
   `;
@@ -46995,13 +46997,28 @@ function renderReviews(force){
   $$('[data-submit-proposal-edit]')
     .forEach(button=>{
       button.onclick=async()=>{
+        const label=button.textContent;
         button.disabled=true;
+        button.textContent='Saving…';
         try{
           await submitProposalEdit(
-            button.dataset.submitProposalEdit
+            button.dataset.submitProposalEdit,
+            button
+          );
+        }catch(error){
+          /* Never fail silently: a click that does nothing looks broken. */
+          console.error(error);
+          vfProposalEditMessage(
+            button,
+            error?.message ||
+            'VendorFlow could not save this. Please try again.'
           );
         }finally{
-          button.disabled=false;
+          /* The card may have been redrawn or removed by now. */
+          if(button.isConnected){
+            button.disabled=false;
+            button.textContent=label;
+          }
         }
       };
     });
@@ -47710,15 +47727,17 @@ async function approveEmailProposal(
           ? data.reasons.filter(Boolean)
           : [];
 
-      toast(
+            const problem=
         blockers.length
           ? (
               blockers.length===1
                 ? blockers[0]
                 : `Fix these first: ${blockers.join(' ')}`
             )
-          : 'VendorFlow could not complete this -- the item is still in Needs Review so you can fix and retry it.'
-      );
+          : 'VendorFlow could not complete this -- the item is still in Needs Review so you can fix and retry it.';
+
+      toast(problem);
+      options.onProblem?.(problem);
 
       return;
     }
@@ -47854,9 +47873,13 @@ async function approveEmailProposal(
 
   }catch(error){
 
-    console.error(error);
+        console.error(error);
 
     toast(
+      error.message ||
+      'VendorFlow could not approve this.'
+    );
+    options.onProblem?.(
       error.message ||
       'VendorFlow could not approve this.'
     );
@@ -47870,19 +47893,29 @@ async function approveEmailProposal(
  * approves it with those values instead of VendorFlow's original
  * guess.
  */
-async function submitProposalEdit(reviewId){
+async function submitProposalEdit(reviewId,clickedButton=null){
+
+  /*
+   * The button that was actually clicked, so the values come from the
+   * form the vendor typed into -- not whichever copy of this card
+   * happens to come first on the page.
+   */
+  const submitButton=
+    clickedButton ||
+    document.querySelector(
+      `[data-submit-proposal-edit="${CSS.escape(reviewId)}"]`
+    );
 
   const review=
     reviews.find(r=>r.id===reviewId);
 
   if(!review){
+    vfProposalEditMessage(
+      submitButton,
+      'This notification changed while you were editing it. Refresh the page and try again.'
+    );
     return;
   }
-
-  const submitButton=
-    document.querySelector(
-      `[data-submit-proposal-edit="${reviewId}"]`
-    );
 
   const container=
     submitButton?.closest('.vf-proposal-edit-form');
@@ -47890,6 +47923,8 @@ async function submitProposalEdit(reviewId){
   if(!container){
     return;
   }
+
+  vfProposalEditMessage(submitButton,'');
 
   const typeSelect=
     container.querySelector('[data-proposal-type-select]');
@@ -47939,11 +47974,79 @@ async function submitProposalEdit(reviewId){
     }
   }
 
+    /*
+   * Say what is missing right here, before asking the server, so the
+   * vendor sees it next to the button instead of a click that seems
+   * to do nothing.
+   */
+  const missing=[];
+
+  if(
+    ['payment','charge'].includes(itemType) &&
+    (!fields.studentId || fields.studentId===VF_ADD_STUDENT_OPTION)
+  ){
+    missing.push('choose the student');
+  }
+
+  if(
+    ['payment','charge','income','expense'].includes(itemType) &&
+    !(Number(fields.amount)>0)
+  ){
+    missing.push('enter the amount');
+  }
+
+  if(
+    itemType==='payment' &&
+    !String(fields.date||'').trim()
+  ){
+    missing.push('enter the date it was paid');
+  }
+
+  if(missing.length){
+    vfProposalEditMessage(
+      submitButton,
+      `Almost there -- please ${missing.join(', ')}, then click Save & Approve again.`
+    );
+    return;
+  }
+
   await approveEmailProposal(
     reviewId,
     fields,
-    itemType
+    itemType,
+    {
+      onProblem:message=>
+        vfProposalEditMessage(submitButton,message)
+    }
   );
+}
+
+
+/*
+ * A message in red right under Save & Approve. The corner pop-up
+ * alone disappears in a few seconds and is easy to miss, which made
+ * a refused save look like nothing happened at all.
+ */
+function vfProposalEditMessage(button,message){
+
+  const box=
+    button
+      ?.closest('.vf-proposal-edit-form')
+      ?.querySelector('[data-proposal-edit-message]');
+
+  if(!box){
+    if(message){
+      toast(message);
+    }
+    return;
+  }
+
+  box.textContent=message||'';
+  box.hidden=!message;
+
+  if(message){
+    box.scrollIntoView({block:'nearest',behavior:'smooth'});
+  }
 }
 
 
