@@ -2986,6 +2986,9 @@ async function vfRefreshAllNow(){
     obligations=await getList('obligations',false);
   }
 
+  /* A late fee just taken back off can leave its reminder with nothing to chase. */
+  await vfWithdrawCoveredReminders();
+
 
   const queuedLateFeeApprovals=
     await queueLateFeeChargeApprovals();
@@ -31014,32 +31017,19 @@ function allocationTargetsForRecord(
 
 
   /*
-   * Safe fallback:
-   * if this student has ONLY ONE obligation-bearing
-   * service, there is nothing to guess.
+   * Not tied to any class: it pays this student's oldest charges first
+   * (applyFundingPool works through them by due date).
+   *
+   * This used to count only when the student had exactly one class and
+   * otherwise count for nothing ("VendorFlow does not quietly guess").
+   * But the moment a returning student was added to a new semester's
+   * group, every certificate and payment not tagged to a class stopped
+   * counting at all -- last semester's paid charges suddenly read as
+   * unpaid, and hundreds of past-due reminders were drafted to families
+   * who had paid. Oldest first is how the account balance already reads
+   * it. Same rule on the server (vfFundingTargets).
    */
-  const serviceIds=[
-    ...new Set(
-      studentObligations
-        .map(
-          obligation=>
-            obligation.serviceId||''
-        )
-        .filter(Boolean)
-    )
-  ];
-
-
-  if(serviceIds.length===1){
-    return studentObligations;
-  }
-
-
-  /*
-   * Multiple services + no reliable service/class link:
-   * VendorFlow does not quietly guess.
-   */
-  return [];
+  return studentObligations;
 }
 
 
@@ -35490,12 +35480,13 @@ async function vfWithdrawCoveredReminders(){
 
   try{
 
-    const waiting=
+        const waiting=
       reviews.filter(
         review=>
           (
             review.reviewType==='payment-reminder-email' ||
-            review.reviewType==='payment-reminder-followup-email'
+            review.reviewType==='payment-reminder-followup-email' ||
+            review.reviewType==='late-fee-charge-approval'
           ) &&
           review.obligationId
       );
@@ -35507,6 +35498,8 @@ async function vfWithdrawCoveredReminders(){
     const funding=
       expectedObligationFunding();
 
+    const withdrawnItems=[];
+
     for(const review of waiting){
 
       const obligation=
@@ -35514,10 +35507,21 @@ async function vfWithdrawCoveredReminders(){
           item=>item.id===review.obligationId
         );
 
-      if(
-        !obligation ||
-        vfReminderAmountOwed(obligation,funding)>0.009
-      ){
+            if(!obligation){
+        continue;
+      }
+
+      /* A late fee is only fair if the money was late; a reminder only if something is owed. */
+      const stillApplies=
+        review.reviewType==='late-fee-charge-approval'
+          ? (
+              !obligation.lateFeeApplied &&
+              vfReminderAmountOwed(obligation,funding)>0.009 &&
+              (!obligation.dueDate || timelyRemainingForObligation(obligation,obligation.dueDate)>0.009)
+            )
+          : vfReminderAmountOwed(obligation,funding)>0.009;
+
+      if(stillApplies){
         continue;
       }
 
@@ -35528,20 +35532,36 @@ async function vfWithdrawCoveredReminders(){
       reviews=
         reviews.filter(item=>item.id!==review.id);
 
-      await log(
-        'Payment reminder withdrawn',
-        `${obligation.studentName||'This family'} owes nothing on `+
-        `${obligation.serviceName||obligation.className||'this charge'} `+
-        `once certificates and payments are counted, so the reminder to `+
-        `${review.to||'the parent'} was not sent.`,
-        'Automatic',
-        {
-          type:'parent-email',
-          studentId:obligation.studentId||''
-        }
-      );
+      withdrawnItems.push({review,obligation});
 
       withdrawn++;
+    }
+
+    /* One line each for a few; one summary line for a big batch. */
+    if(withdrawnItems.length>5){
+      await log(
+        'Notifications withdrawn',
+        `${withdrawnItems.length} reminders and late-fee approvals were taken down because `+
+        `nothing is owed on those charges once certificates and payments are counted.`,
+        'Automatic'
+      );
+    }else{
+      for(const {review,obligation} of withdrawnItems){
+        await log(
+          review.reviewType==='late-fee-charge-approval' ? 'Late fee approval withdrawn' : 'Payment reminder withdrawn',
+          review.reviewType==='late-fee-charge-approval'
+            ? `${obligation.studentName||'This family'} paid ${obligation.serviceName||obligation.className||'this charge'} on time once certificates and payments are counted, so no late fee applies.`
+            : `${obligation.studentName||'This family'} owes nothing on `+
+              `${obligation.serviceName||obligation.className||'this charge'} `+
+              `once certificates and payments are counted, so the reminder to `+
+              `${review.to||'the parent'} was not sent.`,
+          'Automatic',
+          {
+            type:'parent-email',
+            studentId:obligation.studentId||''
+          }
+        );
+      }
     }
 
   }catch(error){
@@ -36756,12 +36776,31 @@ async function reverseLateFeeIfPaidOnTime(obligation){
     return;
   }
 
-  const chargedAmount=
+    const chargedAmount=
     Number(obligation.lateFeeChargedAmount||0);
 
   if(chargedAmount<=0){
     return;
   }
+
+  /*
+   * The family was never told about this fee -- its email is still
+   * waiting in Notifications. Take that email down, and send no
+   * "late fee removed" email for a fee they never knew about.
+   */
+  const unsentChargedNotices=
+    reviews.filter(
+      review=>
+        review.reviewType==='late-fee-charged-email' &&
+        review.obligationId===obligation.id
+    );
+
+  for(const review of unsentChargedNotices){
+    await deleteDoc(doc(db,'vendors',user.uid,'review',review.id));
+  }
+
+  reviews=
+    reviews.filter(review=>!unsentChargedNotices.includes(review));
 
   const currentRemaining=
     Number(
@@ -36806,7 +36845,7 @@ async function reverseLateFeeIfPaidOnTime(obligation){
         chargedAmount,
 
       lateFeeRemovalNoticeReviewedAt:
-        null,
+        unsentChargedNotices.length ? serverTimestamp() : null,
 
       updatedAt:
         serverTimestamp()
@@ -36815,6 +36854,17 @@ async function reverseLateFeeIfPaidOnTime(obligation){
       merge:true
     }
   );
+
+  /* The rest of this refresh reads the copy in memory: keep it in step,
+     or the next steps would still see the fee and email about it. */
+  Object.assign(obligation,{
+    remainingAmount:newRemaining,
+    lateFeeApplied:false,
+    lateFeeChargedAmount:0,
+    lateFeeRemovedAt:new Date(),
+    lateFeeLastRemovedAmount:chargedAmount,
+    lateFeeRemovalNoticeReviewedAt:unsentChargedNotices.length ? new Date() : null
+  });
 
   await log(
     'Late fee removed automatically',
