@@ -16801,10 +16801,11 @@ $('#cancelStudent').onclick=()=>{
  */
 function vfCloseStudentPanels(){
 
-  [
+    [
     '#rosterCsvCard',
     '#previewCard',
     '#rosterReconcileCard',
+    '#vfBulkRosterCard',
     '#coreStudentForm'
   ].forEach(selector=>{
 
@@ -16884,6 +16885,527 @@ if($('#rosterUploadGroup')){
 }
 
 
+/* ==========================================================
+   NEW SEMESTER ROSTERS
+   ==========================================================
+
+   Several roster CSVs at once (or one CSV holding every class).
+   Each class goes to the group with the matching name; every
+   student is labelled Returning / New / Check before anything is
+   saved; Save all writes each roster through the same code a single
+   roster upload uses (syncRosterToCoreRecords), so a returning
+   student is never duplicated and everyone gets that group's service.
+*/
+
+/* Order-free name key: "Lopez, Mia", "Mia R. Lopez" and "mia lopez" are one key. */
+function vfNameWords(name){
+  let text=
+    String(name||'')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g,'')
+      .trim();
+  if(text.includes(',')){
+    const [last,...rest]=text.split(',');
+    text=`${rest.join(' ')} ${last}`;
+  }
+  return text
+    .replace(/[^a-z0-9\s-]/g,' ')
+    .split(/[\s-]+/)
+    .filter(word=>word.length>1 && !['jr','sr','ii','iii','iv'].includes(word));
+}
+
+function vfLooseNameKey(name){
+  const words=vfNameWords(name);
+  return words.length>=2 ? [...new Set(words)].sort().join(' ') : '';
+}
+
+/* Returning, new, or worth a look -- for one roster row. */
+function vfMatchRosterStudent(row,pool){
+
+  const exact=normalizedName(row.studentName);
+  const exactHits=pool.filter(s=>normalizedName(s.studentName)===exact);
+  if(exactHits.length===1){
+    return {result:'returning',matchId:exactHits[0].id};
+  }
+
+  const loose=vfLooseNameKey(row.studentName);
+  const looseHits=loose ? pool.filter(s=>vfLooseNameKey(s.studentName)===loose) : [];
+  if(looseHits.length===1){
+    return {result:'returning',matchId:looseHits[0].id};
+  }
+
+  const words=vfNameWords(row.studentName);
+  const first=words[0]||'';
+  const lastWords=new Set(words.slice(1));
+  const email=String(row.parentEmail||'').trim().toLowerCase();
+  const sameStart=(a,b)=>a && b && a.slice(0,3)===b.slice(0,3);
+
+  /* Same family email and same first name: the same child. */
+  const emailHits=
+    email
+      ? pool.filter(s=>
+          String(s.parentEmail||'').trim().toLowerCase()===email &&
+          vfNameWords(s.studentName)[0]===first
+        )
+      : [];
+  if(emailHits.length===1){
+    return {result:'returning',matchId:emailHits[0].id};
+  }
+
+  const candidates=
+    pool.filter(s=>{
+      const other=vfNameWords(s.studentName);
+      const otherFirst=other[0]||'';
+      const otherLast=other.slice(1);
+      const lastOverlap=otherLast.some(word=>lastWords.has(word));
+      const sameLast=otherLast.length===lastWords.size && otherLast.every(word=>lastWords.has(word));
+      const sameEmail=email && String(s.parentEmail||'').trim().toLowerCase()===email;
+      return (
+        (otherFirst===first && lastOverlap) ||
+        (sameLast && sameStart(otherFirst,first)) ||
+        (sameEmail && sameStart(otherFirst,first))
+      );
+    });
+
+  if(exactHits.length>1 || looseHits.length>1 || emailHits.length>1 || candidates.length){
+    const ids=[...new Set([...exactHits,...looseHits,...emailHits,...candidates].map(s=>s.id))];
+    return {result:'check',candidates:ids};
+  }
+
+  return {result:'new'};
+}
+
+/* The group a roster belongs to, from its class name. */
+function vfBulkGroupFor(title){
+
+  const titleWords=vfNameWordsLoose(title);
+  if(!titleWords.length){
+    return '';
+  }
+
+  const scored=
+    classes
+      .filter(c=>!c.archived && !c.deleted)
+      .map(c=>{
+        const groupWords=vfNameWordsLoose(c.name);
+        const shared=titleWords.filter(word=>groupWords.includes(word)).length;
+        const enrolled=services.filter(sv=>sv.classId===c.id && !sv.deleted).length;
+        return {
+          id:c.id,
+          score:shared/titleWords.length,
+          enrolled,
+          created:Number(c.createdAt?.toMillis?.()||c.createdAt?._ms||0)
+        };
+      })
+      .filter(item=>item.score>=0.6)
+      .sort((a,b)=>
+        b.score-a.score ||
+        /* Last semester's group has the same name: prefer the new, empty one. */
+        (a.enrolled?1:0)-(b.enrolled?1:0) ||
+        b.created-a.created
+      );
+
+  return scored[0]?.id||'';
+}
+
+function vfNameWordsLoose(text){
+  return String(text||'')
+    .toLowerCase()
+    .replace(/\.csv$/,'')
+    .replace(/[^a-z0-9]+/g,' ')
+    .split(' ')
+    .filter(word=>word.length>1);
+}
+
+let vfBulkRosters=[];
+let vfBulkSaving=false;
+
+async function vfReadBulkRosterFiles(fileList){
+
+  const files=[...fileList].filter(file=>/\.csv$/i.test(file.name));
+  if(!files.length){
+    return toast('Choose CSV files.');
+  }
+
+  for(const file of files){
+
+    const parsed=await new Promise(resolve=>{
+      Papa.parse(file,{header:true,skipEmptyLines:'greedy',complete:resolve});
+    });
+
+    const fileHeaders=parsed.meta.fields||[];
+
+    /* transform() reads the shared column map; borrow it for this file. */
+    const savedMap=map;
+    map=mapHeaders(fileHeaders);
+    const hasName=Boolean(map.studentName || map.studentFirst || map.studentLast);
+    const rows=(parsed.data||[]).map((raw,index)=>({...transform(raw),sourceRow:index+2}));
+    map=savedMap;
+
+    if(!hasName){
+      vfBulkRosters.push({key:`${file.name}-${Date.now()}`,fileName:file.name,title:'',groupId:'',rows:[],error:'No student name column was found in this file.'});
+      continue;
+    }
+
+    /* One file can hold several classes: one roster per class name. */
+    const byTitle=new Map();
+    rows.forEach(row=>{
+      const title=String(row.classTitle||'').trim();
+      if(!byTitle.has(title)){
+        byTitle.set(title,[]);
+      }
+      byTitle.get(title).push(row);
+    });
+
+    byTitle.forEach((titleRows,title)=>{
+      const label=title || file.name.replace(/\.csv$/i,'');
+      vfBulkRosters.push({
+        key:`${file.name}|${title}|${Math.random().toString(36).slice(2,8)}`,
+        fileName:file.name,
+        title:label,
+        groupId:vfBulkGroupFor(label),
+        rows:titleRows
+      });
+    });
+  }
+
+  vfBulkClassify();
+  renderBulkRosterReview();
+}
+
+/* Label every row; a choice the vendor already made is kept. */
+function vfBulkClassify(){
+  vfBulkRosters.forEach(roster=>{
+    roster.rows.forEach(row=>{
+      row.skip=
+        !String(row.studentName||'').trim()
+          ? 'No student name'
+          : (!active(row) ? `Marked "${row.status}" on the roster` : '');
+      if(row.skip){
+        return;
+      }
+      if(row.choice===undefined){
+        const match=vfMatchRosterStudent(row,students);
+        row.result=match.result;
+        row.matchId=match.matchId||'';
+        row.candidates=match.candidates||[];
+        row.choice=match.result==='check' ? '' : null;
+      }
+    });
+  });
+}
+
+/* Counted per student, not per row: someone in two classes is one student. */
+function vfBulkSummary(){
+  const counts={returning:0,new:0,check:0,unresolved:0,skipped:0,missingGroup:0};
+  const returning=new Set();
+  const added=new Set();
+  vfBulkRosters.forEach(roster=>{
+    if(!roster.error && !roster.groupId){
+      counts.missingGroup+=1;
+    }
+    roster.rows.forEach(row=>{
+      if(row.skip){ counts.skipped+=1; return; }
+      const newKey=vfLooseNameKey(row.studentName)||normalizedName(row.studentName);
+      if(row.result==='check'){
+        counts.check+=1;
+        if(!row.choice){ counts.unresolved+=1; }
+        else if(row.choice==='new'){ added.add(newKey); }
+        else { returning.add(row.choice); }
+        return;
+      }
+      if(row.result==='returning'){ returning.add(row.matchId); }
+      else { added.add(newKey); }
+    });
+  });
+  counts.returning=returning.size;
+  counts.new=added.size;
+  return counts;
+}
+
+function renderBulkRosterReview(){
+
+  const box=$('#vfBulkRosterReview');
+  if(!box){
+    return;
+  }
+
+  if(!vfBulkRosters.length){
+    box.innerHTML='';
+    return;
+  }
+
+  const groups=classes.filter(c=>!c.archived && !c.deleted).sort((a,b)=>String(a.name||'').localeCompare(String(b.name||'')));
+  const studentLabel=id=>{
+    const s=students.find(item=>item.id===id)||{};
+    return `${s.studentName||'Student'}${s.parentEmail?` (${s.parentEmail})`:''}${vfStudentIsArchived(s)?' – archived':''}`;
+  };
+
+  const counts=vfBulkSummary();
+  const ready=!counts.unresolved && !counts.missingGroup && vfBulkRosters.some(r=>!r.error && r.rows.some(row=>!row.skip));
+
+  const rosterHtml=(roster,index)=>{
+    if(roster.error){
+      return `
+        <div class="vf-bulk-roster has-error">
+          <div class="vf-bulk-roster-head">
+            <strong>${esc(roster.fileName)}</strong>
+            <button type="button" class="linkbtn" data-bulk-remove="${index}">Remove</button>
+          </div>
+          <p class="vf-bulk-error">${esc(roster.error)}</p>
+        </div>`;
+    }
+    const enrolled=roster.groupId ? services.filter(sv=>sv.classId===roster.groupId && !sv.deleted).length : 0;
+    const usable=roster.rows.filter(row=>!row.skip);
+    const n=key=>usable.filter(row=>row.result===key).length;
+    return `
+      <div class="vf-bulk-roster">
+        <div class="vf-bulk-roster-head">
+          <div>
+            <strong>${esc(roster.title)}</strong>
+            <span class="muted">${esc(roster.fileName)} · ${usable.length} student${usable.length===1?'':'s'}: ${n('returning')} returning, ${n('new')} new${n('check')?`, ${n('check')} to check`:''}</span>
+          </div>
+          <button type="button" class="linkbtn" data-bulk-remove="${index}">Remove</button>
+        </div>
+        <label class="vf-field-label vf-bulk-group">
+          <span>Group</span>
+          <select class="input" data-bulk-group="${index}">
+            <option value="">Choose the group for this roster…</option>
+            ${groups.map(c=>`<option value="${esc(c.id)}" ${c.id===roster.groupId?'selected':''}>${esc(c.name||'Group')}</option>`).join('')}
+          </select>
+        </label>
+        ${!roster.groupId?'<p class="vf-bulk-error">No group has this class name yet. Choose one, or make the group first.</p>':''}
+        ${enrolled?`<p class="vf-template-note">This group already has ${enrolled} student${enrolled===1?'':'s'}. Saving adds this roster's students to it; nobody already in the group is removed.</p>`:''}
+        <details ${n('check')?'open':''}>
+          <summary>See students</summary>
+          <table class="vf-bulk-table">
+            <thead><tr><th>Student</th><th>Parent email</th><th>VendorFlow</th></tr></thead>
+            <tbody>
+              ${roster.rows.map((row,rowIndex)=>`
+                <tr>
+                  <td>${esc(row.studentName||'(no name)')}</td>
+                  <td>${esc(row.parentEmail||'')}</td>
+                  <td>${
+                    row.skip
+                      ? `<span class="vf-bulk-tag is-skip">Not added: ${esc(row.skip)}</span>`
+                      : row.result==='returning'
+                        ? `<span class="vf-bulk-tag is-returning">Returning</span>${normalizedName(studentLabel(row.matchId)).startsWith(normalizedName(row.studentName))?'':` <span class="muted">as ${esc(studentLabel(row.matchId))}</span>`}${vfStudentIsArchived(students.find(item=>item.id===row.matchId))?' <span class="muted">· was archived, will be turned back on</span>':''}`
+                        : row.result==='new'
+                          ? '<span class="vf-bulk-tag is-new">New student</span>'
+                          : `<span class="vf-bulk-tag is-check">Check</span>
+                             <select class="input vf-bulk-choice" data-bulk-choice="${index}:${rowIndex}">
+                               <option value="" ${!row.choice?'selected':''}>Same student as…?</option>
+                               ${row.candidates.map(id=>`<option value="${esc(id)}" ${row.choice===id?'selected':''}>Same as ${esc(studentLabel(id))}</option>`).join('')}
+                               <option value="new" ${row.choice==='new'?'selected':''}>A new student</option>
+                             </select>`
+                  }</td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+        </details>
+      </div>`;
+  };
+
+  box.innerHTML=`
+    ${vfBulkRosters.map(rosterHtml).join('')}
+    <div class="vf-bulk-footer">
+      <div>
+        <strong>${counts.returning} returning · ${counts.new} new</strong>
+        ${counts.unresolved?`<span class="vf-bulk-error">${counts.unresolved} student${counts.unresolved===1?' needs':'s need'} a choice above.</span>`:''}
+        ${counts.missingGroup?`<span class="vf-bulk-error">${counts.missingGroup} roster${counts.missingGroup===1?' needs':'s need'} a group.</span>`:''}
+        ${counts.skipped?`<span class="muted">${counts.skipped} row${counts.skipped===1?'':'s'} will not be added.</span>`:''}
+      </div>
+      <div class="vf-bulk-buttons">
+        <button type="button" class="vf-secondary-button" data-bulk-clear>Start over</button>
+        <button type="button" class="primary" data-bulk-save ${ready?'':'disabled'}>Save all rosters</button>
+      </div>
+    </div>
+  `;
+
+  box.querySelectorAll('[data-bulk-group]').forEach(select=>{
+    select.onchange=()=>{
+      vfBulkRosters[Number(select.dataset.bulkGroup)].groupId=select.value;
+      renderBulkRosterReview();
+    };
+  });
+  box.querySelectorAll('[data-bulk-remove]').forEach(button=>{
+    button.onclick=()=>{
+      vfBulkRosters.splice(Number(button.dataset.bulkRemove),1);
+      renderBulkRosterReview();
+    };
+  });
+  box.querySelectorAll('[data-bulk-choice]').forEach(select=>{
+    select.onchange=()=>{
+      const [r,i]=select.dataset.bulkChoice.split(':').map(Number);
+      vfBulkRosters[r].rows[i].choice=select.value;
+      renderBulkRosterReview();
+    };
+  });
+  const clear=box.querySelector('[data-bulk-clear]');
+  if(clear){
+    clear.onclick=()=>{ vfBulkRosters=[]; renderBulkRosterReview(); };
+  }
+  const save=box.querySelector('[data-bulk-save]');
+  if(save){
+    save.onclick=()=>vfSaveBulkRosters(save);
+  }
+}
+
+async function vfSaveBulkRosters(button){
+
+  if(vfBulkSaving){
+    return;
+  }
+
+  const rosters=vfBulkRosters.filter(roster=>!roster.error && roster.groupId && roster.rows.some(row=>!row.skip));
+  const counts=vfBulkSummary();
+
+  if(!confirm(
+    `Save ${rosters.length} roster${rosters.length===1?'':'s'}?\n\n`+
+    `${counts.new} new student${counts.new===1?'':'s'} will be added to your Student Directory, `+
+    `and every student on these rosters will get their group's service and payment schedule.`
+  )){
+    return;
+  }
+
+  vfBulkSaving=true;
+  button.disabled=true;
+
+  let saved=0;
+  const failures=[];
+
+  try{
+    for(const roster of rosters){
+
+      saved+=1;
+      button.textContent=`Saving ${saved} of ${rosters.length}…`;
+
+      const c=classes.find(item=>item.id===roster.groupId);
+      if(!c){
+        failures.push(`${roster.title}: the group could not be found`);
+        continue;
+      }
+
+      const rows=
+        roster.rows
+          .filter(row=>!row.skip)
+          .map(row=>{
+            const pick=
+              row.result==='check'
+                ? (row.choice==='new' ? '' : row.choice)
+                : (row.result==='returning' ? row.matchId : '');
+            const {skip,result,matchId,candidates,choice,sourceRow,...clean}=row;
+            return pick ? {...clean,matchStudentId:pick} : clean;
+          });
+
+      try{
+
+        /*
+         * The group's roster list, as a single upload writes it -- added
+         * to, not replaced, and nobody listed twice if a file is saved again.
+         */
+        const col=collection(db,'vendors',user.uid,'classes',c.id,'students');
+        const listed=new Set((await getDocs(col)).docs.map(d=>normalizedName(d.data().studentName)));
+        const batch=writeBatch(db);
+        let added=0;
+        const written=rows.map(row=>{
+          const existing=row.matchStudentId ? students.find(s=>s.id===row.matchStudentId) : null;
+          const name=normalizedName(existing?.studentName||row.studentName);
+          if(listed.has(name)){
+            return row;
+          }
+          listed.add(name);
+          added+=1;
+          const ref=doc(col);
+          const {matchStudentId,...data}=row;
+          batch.set(ref,{
+            ...data,
+            ...(existing ? {studentName:existing.studentName,studentFirst:existing.studentFirst||data.studentFirst,studentLast:existing.studentLast||data.studentLast} : {}),
+            source:'CSV import',
+            createdAt:serverTimestamp()
+          });
+          return {...row,id:ref.id};
+        });
+        batch.update(
+          doc(db,'vendors',user.uid,'classes',c.id),
+          {
+            activeStudentCount:Number(c.activeStudentCount||0)+added,
+            rosterCount:Number(c.rosterCount||0)+added,
+            lastImportAt:serverTimestamp()
+          }
+        );
+        await batch.commit();
+
+        await syncRosterToCoreRecords(c,written);
+
+        await log(
+          'Roster imported',
+          `${written.length} student${written.length===1?'':'s'} from ${roster.fileName} added to ${c.name} (New semester rosters).`,
+          'CSV import'
+        );
+
+      }catch(error){
+        console.error(error);
+        failures.push(`${roster.title}: ${error?.message||'could not be saved'}`);
+      }
+    }
+  }finally{
+    vfBulkSaving=false;
+  }
+
+  vfBulkRosters=failures.length
+    ? vfBulkRosters.filter(roster=>failures.some(f=>f.startsWith(`${roster.title}:`)))
+    : [];
+
+  await refreshAll();
+  renderBulkRosterReview();
+
+  if(failures.length){
+    vfShowStickyError('Some rosters were not saved.',failures.join(' · '));
+  }else{
+    toast(`Saved. ${counts.new} new student${counts.new===1?'':'s'} added; ${counts.returning} returning student${counts.returning===1?'':'s'} matched.`);
+    if($('#vfBulkRosterFiles')){
+      $('#vfBulkRosterFiles').value='';
+    }
+  }
+}
+
+if($('#vfBulkRosterToggle')){
+  $('#vfBulkRosterToggle').onclick=()=>{
+    const card=$('#vfBulkRosterCard');
+    if(!card){
+      return;
+    }
+    const wasOpen=!card.classList.contains('hidden');
+    vfCloseStudentPanels();
+    if(wasOpen){
+      return;
+    }
+    card.classList.remove('hidden');
+    renderBulkRosterReview();
+    card.scrollIntoView({behavior:'smooth',block:'nearest'});
+  };
+}
+
+if($('#vfBulkRosterFiles')){
+  $('#vfBulkRosterFiles').onchange=event=>{
+    vfReadBulkRosterFiles(event.target.files);
+    event.target.value='';
+  };
+}
+
+if($('#vfBulkRosterDrop')){
+  const drop=$('#vfBulkRosterDrop');
+  ['dragenter','dragover'].forEach(name=>drop.addEventListener(name,event=>{ event.preventDefault(); drop.classList.add('is-dragging'); }));
+  ['dragleave','drop'].forEach(name=>drop.addEventListener(name,()=>drop.classList.remove('is-dragging')));
+  drop.addEventListener('drop',event=>{
+    event.preventDefault();
+    vfReadBulkRosterFiles(event.dataTransfer.files);
+  });
+}
+
+
 if($('#vfRosterReconcileToggle')){
 
   $('#vfRosterReconcileToggle').onclick=()=>{
@@ -16916,7 +17438,7 @@ if($('#addCoreStudent')){
 
   $('#addCoreStudent').addEventListener('click',()=>{
 
-    ['#rosterCsvCard','#previewCard','#rosterReconcileCard']
+        ['#rosterCsvCard','#previewCard','#rosterReconcileCard','#vfBulkRosterCard']
       .forEach(selector=>$(selector)?.classList.add('hidden'));
   });
 }
@@ -32991,16 +33513,43 @@ async function syncRosterToCoreRecords(
     );
 
 
-  for(const row of rosterRows){
+    for(let row of rosterRows){
 
     const normalized=
       normalizedName(row.studentName);
 
     if(!normalized) continue;
 
-
+    /*
+     * Who this row is:
+     *  1. the student the vendor picked on the New semester screen;
+     *  2. the same name, exactly (as always);
+     *  3. the same name written differently -- "Lopez, Mia" or
+     *     "Mia R. Lopez" for Mia Lopez -- when exactly one student fits.
+     * A match by 1 or 3 keeps the student's name as it already is.
+     */
     let coreStudent=
+      (row.matchStudentId && existingStudents.find(s=>s.id===row.matchStudentId)) ||
       studentMap.get(normalized);
+
+    if(!coreStudent){
+      const loose=vfLooseNameKey(row.studentName);
+      const hits=loose
+        ? existingStudents.filter(s=>vfLooseNameKey(s.studentName)===loose)
+        : [];
+      if(hits.length===1){
+        coreStudent=hits[0];
+      }
+    }
+
+    if(coreStudent && normalizedName(coreStudent.studentName)!==normalized){
+      row={
+        ...row,
+        studentName:coreStudent.studentName||row.studentName,
+        studentFirst:coreStudent.studentFirst||row.studentFirst,
+        studentLast:coreStudent.studentLast||row.studentLast
+      };
+    }
 
 
     if(!coreStudent){
@@ -33052,10 +33601,12 @@ async function syncRosterToCoreRecords(
       };
 
 
-      studentMap.set(
+            studentMap.set(
         normalized,
         coreStudent
       );
+
+      existingStudents.push(coreStudent);
 
     }else{
 
@@ -33104,8 +33655,11 @@ async function syncRosterToCoreRecords(
             coreStudent.grade ||
             '',
 
-          active:
+                    active:
             active(row),
+
+          /* Back on a roster: no longer archived. */
+          ...(active(row) ? {archived:false} : {}),
 
           updatedAt:
             serverTimestamp()

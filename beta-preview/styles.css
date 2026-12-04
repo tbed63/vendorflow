@@ -11958,3 +11958,27 @@ table,
 
 .vf-proposal-edit-message{margin-top:10px;padding:10px 12px;border-radius:10px;background:#fff1f0;border:1px solid #fecdca;color:#b42318;font-weight:600;}
 .vf-proposal-edit-message[hidden]{display:none;}
+
+/* ---------- New semester rosters ---------- */
+#vfBulkRosterDrop.is-dragging{outline:2px dashed #3730a3;outline-offset:2px}
+.vf-bulk-roster{border:1px solid rgba(15,23,42,.1);border-radius:12px;padding:12px 14px;margin-top:12px}
+.vf-bulk-roster.has-error{border-color:#fca5a5}
+.vf-bulk-roster-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.vf-bulk-roster-head .muted{display:block;font-size:13px;margin-top:2px}
+.vf-bulk-group{margin-top:10px;max-width:420px}
+.vf-bulk-error{color:#b91c1c;font-size:13px;margin:6px 0 0;display:block}
+.vf-bulk-roster details{margin-top:8px}
+.vf-bulk-roster summary{cursor:pointer;font-weight:600;font-size:13px}
+.vf-bulk-table{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}
+.vf-bulk-table th,.vf-bulk-table td{text-align:left;padding:6px 8px;border-top:1px solid rgba(15,23,42,.06);vertical-align:middle}
+.vf-bulk-tag{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px}
+.vf-bulk-tag.is-returning{background:#ecfdf5;color:#047857}
+.vf-bulk-tag.is-new{background:#eef2ff;color:#3730a3}
+.vf-bulk-tag.is-check{background:#fff7ed;color:#c2410c}
+.vf-bulk-tag.is-skip{background:#f1f5f9;color:#64748b}
+.vf-bulk-choice{width:auto;min-width:220px;margin-left:6px;padding:4px 8px;font-size:13px}
+.vf-bulk-footer{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px;padding-top:12px;border-top:1px solid rgba(15,23,42,.1)}
+.vf-bulk-footer > div:first-child{display:flex;flex-direction:column;gap:2px}
+.vf-bulk-buttons{display:flex;gap:8px}
+.vf-bulk-roster-head > div{flex:1;min-width:0}
+.vf-bulk-roster-head .linkbtn{flex:0 0 auto;width:auto}

@@ -8,9 +8,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=Public+Sans:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="styles.css?v=save-approve-20261201-02">
+<link rel="stylesheet" href="styles.css?v=newsemester-20261204-01">
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
-  <link rel="modulepreload" href="app.js?v=save-approve-20261201-02">
+  <link rel="modulepreload" href="app.js?v=newsemester-20261204-01">
 </head>
 <body>
 <div id="vfPreviewBanner" style="position:fixed;left:50%;top:8px;transform:translateX(-50%);z-index:200000;background:#f2b84b;color:#172337;border-radius:999px;padding:6px 14px;font:800 12px/1.2 Arial,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.2);">BETA</div>
@@ -870,6 +870,7 @@ Thank you,
         <div class="vf-student-actions">
           <button type="button" id="addCoreStudent">Add student</button>
           <button type="button" id="vfRosterUploadToggle">Upload a roster</button>
+          <button type="button" id="vfBulkRosterToggle">New semester rosters</button>
           <button type="button" id="vfRosterReconcileToggle">Reconcile roster</button>
         </div>
 
@@ -887,6 +888,13 @@ Thank you,
         <button type="button" class="vf-secondary-button vf-csv-help-button" data-csv-help>Help with CSV Upload</button>
         <label class="drop"><input id="csv" type="file" accept=".csv" hidden><strong>Drop CSV here</strong><span>or click to choose</span></label>
         <div id="csvStatus"></div>
+      </div>
+
+      <div class="card hidden" id="vfBulkRosterCard">
+        <h2>New semester rosters</h2>
+        <p>Make your new groups first. Then drop in every class's roster CSV at once, or one CSV with all your classes in it. VendorFlow puts each roster in the group with the matching class name, finds the students you already have, and shows you everything before anything is saved.</p>
+        <label class="drop" id="vfBulkRosterDrop"><input id="vfBulkRosterFiles" type="file" accept=".csv" multiple hidden><strong>Drop roster CSVs here</strong><span>or click to choose several</span></label>
+        <div id="vfBulkRosterReview"></div>
       </div>
 
       <div id="previewCard" class="card hidden"><div class="row between"><div><div class="eyebrow">Preview</div><h2>What VendorFlow found</h2><p id="mapping"></p></div><button id="saveRoster" class="primary">Save roster</button></div><div id="rosterMapping" class="vf-roster-mapping"></div><div id="warnings" class="warn hidden"></div><div class="tablewrap"><table><thead><tr><th>Student</th><th>Parent</th><th>Email</th><th>Phone</th><th>Status</th><th>Grade</th></tr></thead><tbody id="previewBody"></tbody></table></div></div>
@@ -4205,5 +4213,5 @@ Thank you,
 </div>
 
 
-<script type="module" src="app.js?v=save-approve-20261201-02"></script>
+<script type="module" src="app.js?v=newsemester-20261204-01"></script>
 </body></html>
