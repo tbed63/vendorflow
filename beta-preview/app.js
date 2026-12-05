@@ -7272,6 +7272,84 @@ function vfWireGroupEmails(box,c){
   }
 }
 
+/*
+ * The group's roster, folded away until clicked. Built from the
+ * students who have this group's service -- the same list balances,
+ * reminders and invoices use -- not from the raw CSV rows.
+ */
+const vfOpenGroupRosters=new Set();
+
+function vfGroupRosterRows(c){
+  const seen=new Set();
+  return services
+    .filter(service=>service.classId===c.id && !service.deleted)
+    .map(service=>({service,student:students.find(item=>item.id===service.studentId)}))
+    .filter(({student})=>{
+      if(!student || seen.has(student.id)){
+        return false;
+      }
+      seen.add(student.id);
+      return true;
+    })
+    .map(({service,student})=>{
+      const left=['removed','dropped'].includes(norm(service.status));
+      return {
+        student,
+        state:vfStudentIsArchived(student) ? 'Archived' : (left ? 'Left the group' : 'Active'),
+        current:!left && !vfStudentIsArchived(student)
+      };
+    })
+    .sort((a,b)=>
+      (b.current-a.current) ||
+      String(a.student.studentName||'').localeCompare(String(b.student.studentName||''))
+    );
+}
+
+function vfGroupRosterHtml(c){
+  const rows=vfGroupRosterRows(c);
+  const current=rows.filter(row=>row.current).length;
+  const others=rows.length-current;
+  return `
+    <details class="vf-group-roster" data-group-roster="${esc(c.id)}" ${vfOpenGroupRosters.has(c.id)?'open':''}>
+      <summary>
+        <strong>Roster</strong>
+        <span class="muted">${current} student${current===1?'':'s'}${others?` · ${others} no longer in the group`:''}</span>
+      </summary>
+      ${
+        rows.length
+          ? `<div class="tablewrap"><table class="vf-group-roster-table">
+               <thead><tr><th>Student</th><th>Parent</th><th>Email</th><th>Status</th><th></th></tr></thead>
+               <tbody>
+                 ${rows.map(({student,state,current})=>`
+                   <tr class="${current?'':'is-former'}">
+                     <td>${esc(student.studentName||'Unnamed student')}</td>
+                     <td>${esc(student.parentName||'')}</td>
+                     <td>${esc(student.parentEmail||'')}</td>
+                     <td>${esc(state)}</td>
+                     <td><button type="button" class="linkbtn" data-group-roster-open="${esc(student.id)}">Open account &rarr;</button></td>
+                   </tr>`).join('')}
+               </tbody>
+             </table></div>`
+          : '<p class="muted">No students in this group yet. Upload a roster on the Students page.</p>'
+      }
+    </details>
+  `;
+}
+
+function vfWireGroupRoster(box,c){
+  const details=box.querySelector('[data-group-roster]');
+  if(details){
+    details.addEventListener('toggle',()=>{
+      if(details.open){ vfOpenGroupRosters.add(c.id); }
+      else{ vfOpenGroupRosters.delete(c.id); }
+    });
+  }
+  box.querySelectorAll('[data-group-roster-open]').forEach(button=>{
+    button.onclick=()=>openStudentCommandCenter(button.dataset.groupRosterOpen);
+  });
+}
+
+
 async function vfSaveEmailTemplate(key,value){
   if(key==='invoice'){
     await setDoc(vendorDoc(),{invoiceEmailTemplate:value||{subject:'',body:''},updatedAt:serverTimestamp()},{merge:true});
@@ -13188,6 +13266,8 @@ function renderSelectedClassDetails(){
     }
 
 
+    ${vfGroupRosterHtml(c)}
+
     ${vfGroupEmailsHtml(c)}
 
   `;
@@ -13196,6 +13276,7 @@ function renderSelectedClassDetails(){
   show(box);
 
   vfWireGroupEmails(box,c);
+  vfWireGroupRoster(box,c);
 
 
   $('#editSelectedClass')
