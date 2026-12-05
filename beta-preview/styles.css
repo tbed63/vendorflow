@@ -11982,3 +11982,13 @@ table,
 .vf-bulk-buttons{display:flex;gap:8px}
 .vf-bulk-roster-head > div{flex:1;min-width:0}
 .vf-bulk-roster-head .linkbtn{flex:0 0 auto;width:auto}
+
+/* ---------- Settings: Start over ---------- */
+.vf-start-over{border-top:1px solid #fecaca;margin-top:24px;padding-top:16px}
+.vf-start-over .vf-field-label span{color:#b91c1c}
+.vf-start-over-box{margin-top:12px;border:1px solid #fca5a5;background:#fef2f2;border-radius:12px;padding:16px}
+.vf-start-over-box h3{font-size:14px;margin:0 0 6px}
+.vf-start-over-box ul{margin:0 0 12px;padding-left:20px;font-size:14px}
+.vf-start-over-warning{color:#991b1b;font-size:14px}
+.vf-start-over-buttons{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.vf-start-over-box .vf-danger-button[disabled]{opacity:.45;cursor:not-allowed}

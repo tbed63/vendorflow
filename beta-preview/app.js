@@ -17409,6 +17409,187 @@ if($('#vfBulkRosterDrop')){
 }
 
 
+/* ==========================================================
+   START OVER (Settings)
+   ==========================================================
+
+   The vendor erases their own groups, students and money records.
+   The backend (/account/start-over) only ever touches the signed-in
+   account and deletes in small batches, the same way the admin
+   reset does. Login, business details, settings, email templates,
+   subscription, charter schools and income/expenses are kept.
+*/
+const VF_START_OVER_ORDER=[
+  ['review','notifications'],
+  ['classRosters','group roster lists'],
+  ['classes','groups'],
+  ['students','students'],
+  ['services','services'],
+  ['obligations','charges and due dates'],
+  ['payments','payments'],
+  ['certificates','certificates'],
+  ['invoices','invoices'],
+  ['vaultFiles','Vault files'],
+  ['inboundEmails','received emails'],
+  ['compliance','compliance records'],
+  ['history','Actions history']
+];
+
+function vfStartOverBackup(){
+  const data={
+    exportedAt:new Date().toISOString(),
+    business:profile.businessName||'',
+    groups:classes,
+    students,
+    services,
+    charges:obligations,
+    payments,
+    certificates:certs,
+    invoices,
+    actions:history
+  };
+  const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(blob);
+  link.download=`VendorFlow-backup-${vfLocalDate()}.json`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(()=>URL.revokeObjectURL(link.href),2000);
+}
+
+function renderStartOverPanel(){
+
+  const panel=$('#startOverPanel');
+  if(!panel){
+    return;
+  }
+
+  const n=(count,word)=>`${count} ${word}${count===1?'':'s'}`;
+  const paid=payments.reduce((sum,p)=>sum+Number(p.amount||0),0);
+
+  panel.innerHTML=`
+    <div class="vf-start-over-box">
+      <h3>This permanently deletes:</h3>
+      <ul>
+        <li><strong>${n(classes.filter(c=>!c.deleted).length,'group')}</strong> and their rosters</li>
+        <li><strong>${n(students.length,'student')}</strong>, their services, charges and due dates</li>
+        <li><strong>${n(payments.length,'payment')}</strong>${payments.length?` (${money(paid)} recorded)`:''}</li>
+        <li><strong>${n(certs.length,'certificate')}</strong> and <strong>${n(invoices.length,'invoice')}</strong></li>
+        <li>All notifications, Vault files, received emails and the Actions history</li>
+      </ul>
+      <h3>This is kept:</h3>
+      <ul>
+        <li>Your login, business details, settings and email templates</li>
+        <li>Your subscription</li>
+        <li>Your charter schools list, and your Income/Expenses records</li>
+      </ul>
+      <p class="vf-start-over-warning"><strong>This cannot be undone.</strong> Nobody, including VendorFlow support, can bring this information back. Emails and invoices already sent to families and charter schools are not recalled.</p>
+      <p><button type="button" class="vf-secondary-button" id="startOverBackup">Download a backup copy first</button> <span class="muted">Recommended. Saves everything above to a file on your computer.</span></p>
+      <label class="vf-field-label">
+        <span>To confirm, type START OVER</span>
+        <input class="input" id="startOverConfirm" autocomplete="off" placeholder="START OVER">
+      </label>
+      <div class="vf-start-over-buttons">
+        <button type="button" class="vf-danger-button" id="startOverGo" disabled>Delete everything and start over</button>
+        <button type="button" class="vf-secondary-button" id="startOverCancel">Cancel</button>
+      </div>
+      <p class="muted" id="startOverStatus"></p>
+    </div>
+  `;
+
+  const input=$('#startOverConfirm');
+  const go=$('#startOverGo');
+  input.oninput=()=>{ go.disabled=input.value.trim()!=='START OVER'; };
+  $('#startOverBackup').onclick=vfStartOverBackup;
+  $('#startOverCancel').onclick=()=>{ panel.classList.add('hidden'); panel.innerHTML=''; };
+  go.onclick=()=>vfStartOver(go);
+}
+
+async function vfStartOver(button){
+
+  if(!confirm(
+    'Last check: delete all of your groups, students, payments, certificates, invoices and notifications?\n\n'+
+    'This cannot be undone.'
+  )){
+    return;
+  }
+
+  const status=$('#startOverStatus');
+  const input=$('#startOverConfirm');
+  button.disabled=true;
+  if(input){ input.disabled=true; }
+  $('#startOverCancel').disabled=true;
+
+  const errors=[];
+
+  try{
+    const token=await user.getIdToken();
+    for(let index=0;index<VF_START_OVER_ORDER.length;index++){
+      const [collection,label]=VF_START_OVER_ORDER[index];
+      let hasMore=true;
+      let rounds=0;
+      while(hasMore && rounds<60){
+        status.textContent=`Deleting ${label}… (step ${index+1} of ${VF_START_OVER_ORDER.length})`;
+        const response=await fetch(`${VENDORFLOW_API}/account/start-over`,{
+          method:'POST',
+          headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},
+          body:JSON.stringify({collection,confirm:'START OVER'})
+        });
+        let data={};
+        try{ data=await response.json(); }catch{}
+        if(!response.ok || data.ok===false){
+          throw new Error(data.error||`Could not delete ${label}.`);
+        }
+        if(Array.isArray(data.errors)){
+          errors.push(...data.errors);
+        }
+        hasMore=Boolean(data.hasMore);
+        rounds+=1;
+      }
+    }
+  }catch(error){
+    console.error(error);
+    status.textContent='';
+    vfShowStickyError(
+      'Start over stopped partway.',
+      `${error?.message||'Please try again.'} Some information may already be deleted. Click Start over again to finish.`
+    );
+    button.disabled=false;
+    if(input){ input.disabled=false; }
+    $('#startOverCancel').disabled=false;
+    await refreshAll();
+    return;
+  }
+
+  await log('Account started over','All groups, students, payments, certificates, invoices and notifications were deleted from Settings > Start over.','Manual');
+  await refreshAll();
+
+  $('#startOverPanel').classList.add('hidden');
+  $('#startOverPanel').innerHTML='';
+
+  if(errors.length){
+    vfShowStickyError('Start over finished, but a few items could not be deleted.',errors.join(' · ')+' Click Start over again to try those once more.');
+  }else{
+    toast('Done. Your account is empty and ready for new groups and rosters.');
+  }
+}
+
+if($('#startOverOpen')){
+  $('#startOverOpen').onclick=()=>{
+    const panel=$('#startOverPanel');
+    const open=panel.classList.contains('hidden');
+    panel.classList.toggle('hidden',!open);
+    if(open){
+      renderStartOverPanel();
+      panel.scrollIntoView({behavior:'smooth',block:'nearest'});
+    }else{
+      panel.innerHTML='';
+    }
+  };
+}
+
+
 if($('#vfRosterReconcileToggle')){
 
   $('#vfRosterReconcileToggle').onclick=()=>{
