@@ -17521,16 +17521,24 @@ async function vfStartOver(button){
   if(input){ input.disabled=true; }
   $('#startOverCancel').disabled=true;
 
-  const errors=[];
+  let errors=[];
 
   try{
     const token=await user.getIdToken();
+
+    /*
+     * Up to two passes. A hiccup on one item in the first pass is
+     * retried by the second; only what is still left after that is
+     * reported, so a warning means something really is left.
+     */
+    for(let pass=1;pass<=2;pass++){
+    errors=[];
     for(let index=0;index<VF_START_OVER_ORDER.length;index++){
       const [collection,label]=VF_START_OVER_ORDER[index];
       let hasMore=true;
       let rounds=0;
       while(hasMore && rounds<60){
-        status.textContent=`Deleting ${label}… (step ${index+1} of ${VF_START_OVER_ORDER.length})`;
+        status.textContent=`${pass===1?'Deleting':'Finishing'} ${label}… (step ${index+1} of ${VF_START_OVER_ORDER.length})`;
         const response=await fetch(`${VENDORFLOW_API}/account/start-over`,{
           method:'POST',
           headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},
@@ -17547,6 +17555,11 @@ async function vfStartOver(button){
         hasMore=Boolean(data.hasMore);
         rounds+=1;
       }
+    }
+    if(!errors.length){
+      break;
+    }
+    status.textContent='Checking for anything left over…';
     }
   }catch(error){
     console.error(error);
@@ -17569,7 +17582,7 @@ async function vfStartOver(button){
   $('#startOverPanel').innerHTML='';
 
   if(errors.length){
-    vfShowStickyError('Start over finished, but a few items could not be deleted.',errors.join(' · ')+' Click Start over again to try those once more.');
+    vfShowStickyError('Start over finished, but a few items could not be deleted.',errors.join(' · ')+' Wait a minute, then click Start over again to remove them.');
   }else{
     toast('Done. Your account is empty and ready for new groups and rosters.');
   }
