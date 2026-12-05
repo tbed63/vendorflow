@@ -11992,3 +11992,13 @@ table,
 .vf-start-over-warning{color:#991b1b;font-size:14px}
 .vf-start-over-buttons{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .vf-start-over-box .vf-danger-button[disabled]{opacity:.45;cursor:not-allowed}
+
+/* ---------- Group page: roster ---------- */
+.vf-group-roster{margin-top:16px;padding-top:12px;border-top:1px solid rgba(15,23,42,.08)}
+.vf-group-roster summary{cursor:pointer}
+.vf-group-roster summary .muted{margin-left:8px}
+.vf-group-roster summary .muted{font-size:13px}
+.vf-group-roster-table{width:100%;border-collapse:collapse;margin-top:10px;font-size:14px}
+.vf-group-roster-table th,.vf-group-roster-table td{text-align:left;padding:7px 8px;border-top:1px solid rgba(15,23,42,.06)}
+.vf-group-roster-table tr.is-former td{color:#94a3b8}
+.vf-group-roster-table .linkbtn{white-space:nowrap}
