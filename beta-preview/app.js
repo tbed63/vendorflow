@@ -13132,9 +13132,18 @@ function renderSelectedClassDetails(){
           Archive group
         </button>
 
+        <button
+          type="button"
+          class="vf-danger-button"
+          id="deleteSelectedClass">
+          Delete group
+        </button>
+
       </div>
 
     </div>
+
+    <div id="vfDeleteGroupPanel" class="hidden"></div>
 
 
     ${
@@ -13304,6 +13313,150 @@ function renderSelectedClassDetails(){
     $('#archiveClass').onclick=()=>{
       vfArchiveSelectedGroup();
     };
+  }
+
+  if($('#deleteSelectedClass')){
+    $('#deleteSelectedClass').onclick=()=>vfOpenDeleteGroup(c.id);
+  }
+}
+
+
+/* ==========================================================
+   DELETE A GROUP
+   ==========================================================
+
+   Removes the group, its roster, the students' services in it, the
+   charges those services made, and notifications about them. Keeps
+   the students and every payment, certificate and invoice: money
+   that came in stays on the account (and counts toward the student's
+   other charges, or shows as credit). Optionally also removes the
+   students who are only in this group and have no money records.
+*/
+function vfGroupDeletePlan(c){
+  const groupServices=services.filter(service=>service.classId===c.id);
+  const serviceIds=new Set(groupServices.map(service=>service.id));
+  const groupCharges=obligations.filter(o=>o.classId===c.id || serviceIds.has(o.serviceId));
+  const chargeIds=new Set(groupCharges.map(o=>o.id));
+  const groupReviews=reviews.filter(r=>
+    r.id && !String(r.id).startsWith('overdue-invoice-') &&
+    (chargeIds.has(r.obligationId) || (r.classId===c.id && r.obligationId))
+  );
+  const studentIds=[...new Set(groupServices.map(service=>service.studentId).filter(Boolean))];
+  const onlyHere=studentIds
+    .map(id=>students.find(student=>student.id===id))
+    .filter(Boolean)
+    .filter(student=>
+      !services.some(service=>service.studentId===student.id && !service.deleted && service.classId!==c.id) &&
+      !payments.some(payment=>payment.studentId===student.id) &&
+      !certs.some(cert=>cert.studentId===student.id && !cert.deleted) &&
+      !invoices.some(invoice=>invoice.studentId===student.id)
+    );
+  const paymentsHere=payments.filter(p=>serviceIds.has(p.serviceId) || p.classId===c.id);
+  return {
+    groupServices,
+    groupCharges,
+    groupReviews,
+    studentIds,
+    onlyHere,
+    owed:groupCharges.reduce((sum,o)=>sum+Number(o.remainingAmount ?? o.amount ?? 0),0),
+    paidHere:paymentsHere.reduce((sum,p)=>sum+Number(p.amount||0),0)
+  };
+}
+
+function vfOpenDeleteGroup(classId){
+  const c=classes.find(item=>item.id===classId);
+  const panel=$('#vfDeleteGroupPanel');
+  if(!c || !panel){
+    return;
+  }
+  if(!panel.classList.contains('hidden')){
+    panel.classList.add('hidden');
+    panel.innerHTML='';
+    return;
+  }
+  const plan=vfGroupDeletePlan(c);
+  const n=(count,word)=>`${count} ${word}${count===1?'':'s'}`;
+  panel.innerHTML=`
+    <div class="vf-delete-group-box">
+      <h3>Delete ${esc(c.name||'this group')}?</h3>
+      <p><strong>This removes:</strong></p>
+      <ul>
+        <li>The group and its roster (${n(plan.studentIds.length,'student')})</li>
+        <li>Their ${esc(c.name||'group')} charges: ${n(plan.groupCharges.length,'charge')}${plan.owed>0.009?`, ${money(plan.owed)} still owed`:''}</li>
+        ${plan.groupReviews.length?`<li>${n(plan.groupReviews.length,'waiting notification')} about this group</li>`:''}
+      </ul>
+      <p><strong>This keeps:</strong> the students themselves, and every payment, certificate and invoice${plan.paidHere>0.009?` (the ${money(plan.paidHere)} paid toward this group stays on the students' accounts)`:''}.</p>
+      ${plan.onlyHere.length?`
+        <label class="vf-check-row">
+          <input type="checkbox" id="vfDeleteGroupStudents">
+          <span>Also remove the ${n(plan.onlyHere.length,'student')} who ${plan.onlyHere.length===1?'is':'are'} only in this group and ${plan.onlyHere.length===1?'has':'have'} no payments or certificates (${esc(plan.onlyHere.slice(0,4).map(s=>s.studentName||'Student').join(', '))}${plan.onlyHere.length>4?', …':''})</span>
+        </label>`:''}
+      <p class="muted">Just finished teaching this group? Use <strong>Archive group</strong> instead. It hides the group but keeps everything.</p>
+      <div class="vf-start-over-buttons">
+        <button type="button" class="vf-danger-button" id="vfDeleteGroupGo">Delete group</button>
+        <button type="button" class="vf-secondary-button" id="vfDeleteGroupCancel">Cancel</button>
+      </div>
+    </div>
+  `;
+  panel.classList.remove('hidden');
+  panel.scrollIntoView({behavior:'smooth',block:'nearest'});
+  $('#vfDeleteGroupCancel').onclick=()=>{ panel.classList.add('hidden'); panel.innerHTML=''; };
+  $('#vfDeleteGroupGo').onclick=()=>vfDeleteGroup(c,$('#vfDeleteGroupGo'));
+}
+
+async function vfDeleteGroup(c,button){
+
+  const removeStudents=Boolean($('#vfDeleteGroupStudents')?.checked);
+
+  if(!confirm(`Delete ${c.name||'this group'}? This cannot be undone, but you can make the group again and re-upload its roster.`)){
+    return;
+  }
+
+  button.disabled=true;
+  button.textContent='Deleting…';
+
+  try{
+
+    const plan=vfGroupDeletePlan(c);
+    const refs=[];
+
+    const roster=await getDocs(collection(db,'vendors',user.uid,'classes',c.id,'students'));
+    roster.docs.forEach(d=>refs.push(d.ref));
+    plan.groupReviews.forEach(r=>refs.push(doc(db,'vendors',user.uid,'review',r.id)));
+    plan.groupCharges.forEach(o=>refs.push(doc(db,'vendors',user.uid,'obligations',o.id)));
+    plan.groupServices.forEach(service=>refs.push(doc(db,'vendors',user.uid,'services',service.id)));
+    if(removeStudents){
+      plan.onlyHere.forEach(student=>refs.push(doc(db,'vendors',user.uid,'students',student.id)));
+    }
+    refs.push(doc(db,'vendors',user.uid,'classes',c.id));
+
+    /* Firestore takes at most 500 changes at a time. */
+    for(let start=0;start<refs.length;start+=400){
+      const batch=writeBatch(db);
+      refs.slice(start,start+400).forEach(ref=>batch.delete(ref));
+      await batch.commit();
+    }
+
+    await log(
+      'Group deleted',
+      `${c.name||'A group'} was deleted with its roster, ${plan.groupServices.length} service(s) and ${plan.groupCharges.length} charge(s)`+
+      (removeStudents && plan.onlyHere.length ? `, and ${plan.onlyHere.length} student(s) who were only in it` : '')+
+      '. Payments, certificates and invoices were kept.',
+      'Manual'
+    );
+
+    if($('#classSelect')){
+      $('#classSelect').value='';
+    }
+
+    await refreshAll();
+    toast(`${c.name||'Group'} deleted.`);
+
+  }catch(error){
+    console.error(error);
+    button.disabled=false;
+    button.textContent='Delete group';
+    vfShowStickyError('The group could not be fully deleted.',`${error?.message||'Please try again.'} Click Delete group again to finish.`);
   }
 }
 
@@ -31240,13 +31393,23 @@ function allocationTargetsForRecord(
   /*
    * Best possible link: exact service.
    */
+  /*
+   * When the service or group it names no longer has any charges (the
+   * group was deleted, say), the record still counts: it falls through
+   * to the next rule instead of counting for nothing.
+   */
   if(record.serviceId){
 
-    return studentObligations.filter(
-      obligation=>
-        obligation.serviceId===
-        record.serviceId
-    );
+    const matches=
+      studentObligations.filter(
+        obligation=>
+          obligation.serviceId===
+          record.serviceId
+      );
+
+    if(matches.length){
+      return matches;
+    }
   }
 
 
@@ -31255,11 +31418,16 @@ function allocationTargetsForRecord(
    */
   if(record.classId){
 
-    return studentObligations.filter(
-      obligation=>
-        obligation.classId===
-        record.classId
-    );
+    const matches=
+      studentObligations.filter(
+        obligation=>
+          obligation.classId===
+          record.classId
+      );
+
+    if(matches.length){
+      return matches;
+    }
   }
 
 
