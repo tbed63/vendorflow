@@ -847,10 +847,26 @@ async function log(
   }
 
 
-  await addDoc(
-    sub('history'),
-    data
-  );
+    const ref=
+    await addDoc(
+      sub('history'),
+      data
+    );
+
+  /*
+   * Into the list in memory too, newest first, so the Actions page
+   * shows it now without reading the whole history again.
+   */
+  const now=Date.now();
+  history.unshift({
+    id:ref.id,
+    ...data,
+    createdAt:{
+      toDate:()=>new Date(now),
+      toMillis:()=>now,
+      seconds:Math.floor(now/1000)
+    }
+  });
 }
 
 async function getList(name,ordered=true){
@@ -2816,7 +2832,36 @@ function paymentAttentionReviews(){
 }
 
 
-async function refreshAll(){
+/*
+ * A refresh reads the whole account. Several actions often ask for one
+ * at nearly the same moment; running them side by side read everything
+ * two or three times over. Now a request made while one is running
+ * waits for it and then shares one more run -- so every caller still
+ * gets data at least as fresh as when it asked.
+ */
+let vfRefreshRunning=null;
+let vfRefreshFollowUp=null;
+
+function refreshAll(){
+  if(vfRefreshRunning){
+    if(!vfRefreshFollowUp){
+      vfRefreshFollowUp=
+        vfRefreshRunning
+          .catch(()=>{})
+          .then(()=>{
+            vfRefreshFollowUp=null;
+            return refreshAll();
+          });
+    }
+    return vfRefreshFollowUp;
+  }
+  vfRefreshRunning=
+    vfRefreshAllOnce()
+      .finally(()=>{ vfRefreshRunning=null; });
+  return vfRefreshRunning;
+}
+
+async function vfRefreshAllOnce(){
   vfNotificationsChecking++;
   vfShowCheckingState();
   try{
@@ -2908,10 +2953,10 @@ async function vfRefreshAllNow(){
     await createDueInvoices();
 
   if(createdInvoices>0){
-    [invoices,certs,history]=await Promise.all([
+        /* History is already up to date: log() adds to it as it writes. */
+    [invoices,certs]=await Promise.all([
       getList('invoices'),
-      getList('certificates'),
-      getList('history')
+      getList('certificates')
     ]);
   }
 
@@ -2935,10 +2980,7 @@ async function vfRefreshAllNow(){
     await repairUnmatchedPayments();
 
   if(repaired>0){
-    [payments,history]=await Promise.all([
-      getList('payments'),
-      getList('history')
-    ]);
+        payments=await getList('payments');
   }
 
 
@@ -2957,14 +2999,11 @@ async function vfRefreshAllNow(){
     /* History too -- the reconcile just wrote an Actions entry, and
        it should be on the Actions page now rather than one refresh
        from now. */
-    [obligations,history]=
-      await Promise.all([
-        getList(
-          'obligations',
-          false
-        ),
-        getList('history')
-      ]);
+        obligations=
+      await getList(
+        'obligations',
+        false
+      );
   }
 
 
@@ -45859,10 +45898,13 @@ async function refreshReviewsView(){
 
   try{
 
-        reviews=
-      vfWithDerivedReviews(
-        await getList('review')
-      );
+    /* The live connection keeps the list current; read it only when that is down. */
+    if(!vfLiveNotificationsStop){
+      reviews=
+        vfWithDerivedReviews(
+          await getList('review')
+        );
+    }
 
     /*
      * A roster email arrives labelled as something else entirely, so
@@ -52515,7 +52557,15 @@ function switchView(v){
              * Notifications tab is still the one on screen, in case
              * this timer somehow outlives a view switch.
              */
+                        /*
+             * The live connection (vfStartLiveNotifications) already
+             * brings every new or changed notification the moment it
+             * happens. Re-reading all of them every 30 seconds on top
+             * of that cost tens of thousands of reads an hour on a busy
+             * account, so this now runs only while that connection is down.
+             */
             if(
+              !vfLiveNotificationsStop &&
               $('#reviewView')?.classList.contains('active') &&
               !vfReviewListIsBusy()
             ){
