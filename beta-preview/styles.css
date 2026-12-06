@@ -12008,3 +12008,20 @@ table,
 .vf-delete-group-box h3{margin:0 0 8px;font-size:16px}
 .vf-delete-group-box ul{margin:0 0 10px;padding-left:20px}
 .vf-delete-group-box .vf-check-row{margin:8px 0}
+.vf-roster-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.vf-roster-toolbar .muted{font-size:13px}
+.vf-roster-copy{width:auto;min-width:190px;padding:6px 10px}
+.vf-group-roster-table th.vf-roster-check,.vf-group-roster-table td.vf-roster-check{width:28px;padding-right:0}
+.vf-group-roster-table tr.is-selected td{background:#eef2ff}
+.vf-roster-row-actions{white-space:nowrap;text-align:right}
+.vf-roster-row-actions .linkbtn{margin-left:10px}
+.vf-roster-edit-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 12px}
+.vf-roster-buttons{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.vf-roster-buttons .muted{font-size:12px}
+.vf-roster-add{border:1px solid rgba(15,23,42,.12);border-radius:12px;padding:12px 14px;margin:6px 0 12px;background:#f8fafc}
+.vf-roster-add-tabs{display:flex;gap:18px;flex-wrap:wrap;margin-bottom:10px;font-size:14px}
+.vf-roster-add-tabs label{display:flex;gap:6px;align-items:center;cursor:pointer}
+.vf-roster-add-hint{font-size:12px;margin:4px 0 0}
+.vf-roster-csv-drop{min-height:auto;padding:18px}
+@media (max-width:760px){.vf-roster-edit-grid{grid-template-columns:1fr}}
+.vf-roster-toolbar .linkbtn,.vf-roster-row-actions .linkbtn,.vf-roster-add .linkbtn{width:auto;display:inline-block;margin-top:0;padding:4px 6px}

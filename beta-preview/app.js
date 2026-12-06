@@ -7305,48 +7305,521 @@ function vfGroupRosterRows(c){
     );
 }
 
+/* What the vendor is doing inside an open roster; kept across redraws. */
+const vfRosterSelected=new Map();   /* groupId -> Set(studentId) */
+let vfRosterEditing='';             /* `${groupId}:${studentId}` */
+let vfRosterAdding='';              /* groupId */
+let vfRosterAddMode='existing';     /* existing | new | csv */
+
+function vfRosterSelection(groupId){
+  if(!vfRosterSelected.has(groupId)){
+    vfRosterSelected.set(groupId,new Set());
+  }
+  return vfRosterSelected.get(groupId);
+}
+
 function vfGroupRosterHtml(c){
+
   const rows=vfGroupRosterRows(c);
   const current=rows.filter(row=>row.current).length;
   const others=rows.length-current;
+  const selected=vfRosterSelection(c.id);
+  [...selected].forEach(id=>{ if(!rows.some(row=>row.student.id===id)){ selected.delete(id); } });
+  const chosen=rows.filter(row=>selected.has(row.student.id));
+  const otherGroups=classes.filter(item=>item.id!==c.id && !item.archived && !item.deleted).sort((x,y)=>String(x.name||'').localeCompare(String(y.name||'')));
+
+  const editRow=student=>`
+    <tr class="vf-roster-editing">
+      <td></td>
+      <td colspan="6">
+        <div class="vf-roster-edit-grid">
+          <label class="vf-field-label"><span>First name</span><input class="input" data-roster-field="studentFirst" value="${esc(student.studentFirst||splitWholeName(student.studentName).first)}"></label>
+          <label class="vf-field-label"><span>Last name</span><input class="input" data-roster-field="studentLast" value="${esc(student.studentLast||splitWholeName(student.studentName).last)}"></label>
+          <label class="vf-field-label"><span>Grade</span><input class="input" data-roster-field="grade" value="${esc(student.grade||'')}"></label>
+          <label class="vf-field-label"><span>Parent name</span><input class="input" data-roster-field="parentName" value="${esc(student.parentName||'')}"></label>
+          <label class="vf-field-label"><span>Parent email</span><input class="input" type="email" data-roster-field="parentEmail" value="${esc(student.parentEmail||'')}"></label>
+          <label class="vf-field-label"><span>Parent phone</span><input class="input" data-roster-field="parentPhone" value="${esc(student.parentPhone||'')}"></label>
+        </div>
+        <div class="vf-roster-buttons">
+          <button type="button" class="primary" data-roster-edit-save="${esc(student.id)}">Save</button>
+          <button type="button" class="vf-secondary-button" data-roster-edit-cancel>Cancel</button>
+          <span class="muted">Changes the student everywhere in VendorFlow, not just in this group.</span>
+        </div>
+      </td>
+    </tr>`;
+
+  const notInGroup=
+    students
+      .filter(student=>!vfStudentIsArchived(student) || true)
+      .filter(student=>!rows.some(row=>row.current && row.student.id===student.id))
+      .sort((x,y)=>String(x.studentName||'').localeCompare(String(y.studentName||'')));
+
+  const addForm=`
+    <div class="vf-roster-add">
+      <div class="vf-roster-add-tabs">
+        <label><input type="radio" name="vfRosterAddMode-${esc(c.id)}" value="existing" ${vfRosterAddMode==='existing'?'checked':''}> A student already in VendorFlow</label>
+        <label><input type="radio" name="vfRosterAddMode-${esc(c.id)}" value="new" ${vfRosterAddMode==='new'?'checked':''}> A brand-new student</label>
+        <label><input type="radio" name="vfRosterAddMode-${esc(c.id)}" value="csv" ${vfRosterAddMode==='csv'?'checked':''}> Several at once from a CSV</label>
+      </div>
+      <div data-roster-add-csv class="${vfRosterAddMode==='csv'?'':'hidden'}">
+        <label class="drop vf-roster-csv-drop"><input type="file" accept=".csv" multiple hidden data-roster-csv><strong>Choose a roster CSV</strong><span>Everyone on it is added to ${esc(c.name||'this group')}. You'll see who is returning and who is new before anything is saved.</span></label>
+        <div id="vfGroupCsvReview"></div>
+        <button type="button" class="linkbtn" data-roster-add-cancel>Close</button>
+      </div>
+      <div data-roster-add-existing class="${vfRosterAddMode==='existing'?'':'hidden'}">
+        <label class="vf-field-label"><span>Find the student</span>
+          <input class="input" list="vfRosterAddList-${esc(c.id)}" data-roster-add-search placeholder="Start typing a name…" autocomplete="off">
+        </label>
+        <datalist id="vfRosterAddList-${esc(c.id)}">
+          ${notInGroup.map(student=>`<option value="${esc(student.studentName||'')}${student.parentEmail?` (${esc(student.parentEmail)})`:''}"></option>`).join('')}
+        </datalist>
+        <p class="muted vf-roster-add-hint" data-roster-add-hint>${notInGroup.length} student${notInGroup.length===1?'':'s'} not in this group yet.</p>
+      </div>
+      <div data-roster-add-new class="${vfRosterAddMode==='new'?'':'hidden'}">
+        <div class="vf-roster-edit-grid">
+          <label class="vf-field-label"><span>First name</span><input class="input" data-roster-new="studentFirst"></label>
+          <label class="vf-field-label"><span>Last name</span><input class="input" data-roster-new="studentLast"></label>
+          <label class="vf-field-label"><span>Grade</span><input class="input" data-roster-new="grade"></label>
+          <label class="vf-field-label"><span>Parent name</span><input class="input" data-roster-new="parentName"></label>
+          <label class="vf-field-label"><span>Parent email</span><input class="input" type="email" data-roster-new="parentEmail"></label>
+          <label class="vf-field-label"><span>Parent phone</span><input class="input" data-roster-new="parentPhone"></label>
+        </div>
+        <p class="vf-template-note hidden" data-roster-new-match></p>
+      </div>
+      <div class="vf-roster-buttons ${vfRosterAddMode==='csv'?'hidden':''}" data-roster-add-buttons>
+        <button type="button" class="primary" data-roster-add-save>Add to ${esc(c.name||'group')}</button>
+        <button type="button" class="vf-secondary-button" data-roster-add-cancel>Cancel</button>
+        <span class="muted">They get this group's charges and payment schedule.</span>
+      </div>
+    </div>`;
+
   return `
     <details class="vf-group-roster" data-group-roster="${esc(c.id)}" ${vfOpenGroupRosters.has(c.id)?'open':''}>
       <summary>
         <strong>Roster</strong>
         <span class="muted">${current} student${current===1?'':'s'}${others?` · ${others} no longer in the group`:''}</span>
       </summary>
+
+      <div class="vf-roster-toolbar">
+        ${
+          chosen.length
+            ? `<strong>${chosen.length} selected:</strong>
+               ${chosen.some(row=>row.current)?`<button type="button" class="vf-secondary-button" data-roster-bulk="remove">Remove from group</button>`:''}
+               ${chosen.some(row=>!row.current && row.state==='Left the group')?`<button type="button" class="vf-secondary-button" data-roster-bulk="restore">Put back in group</button>`:''}
+               ${otherGroups.length?`<select class="input vf-roster-copy" data-roster-copy>
+                   <option value="">Add to another group…</option>
+                   ${otherGroups.map(g=>`<option value="${esc(g.id)}">${esc(g.name||'Group')}</option>`).join('')}
+                 </select>`:''}
+               ${chosen.some(row=>String(row.student.parentEmail||'').trim())?`<button type="button" class="vf-secondary-button" data-roster-bulk="email">Email parents</button>`:''}
+               <button type="button" class="vf-danger-button" data-roster-bulk="delete">Delete from group</button>
+               <button type="button" class="linkbtn" data-roster-bulk="clear">Clear</button>`
+            : `<button type="button" class="vf-secondary-button" data-roster-add-open ${vfRosterAdding===c.id?'disabled':''}>+ Add a student</button>
+               <span class="muted">Tick students to remove, move, email or delete several at once.</span>`
+        }
+      </div>
+
+      ${vfRosterAdding===c.id ? addForm : ''}
+
       ${
         rows.length
           ? `<div class="tablewrap"><table class="vf-group-roster-table">
-               <thead><tr><th>Student</th><th>Parent</th><th>Email</th><th>Status</th><th></th></tr></thead>
+               <thead><tr>
+                 <th class="vf-roster-check"><input type="checkbox" data-roster-all aria-label="Select all" ${chosen.length && chosen.length===rows.length?'checked':''}></th>
+                 <th>Student</th><th>Parent</th><th>Email</th><th>Phone</th><th>Status</th><th></th>
+               </tr></thead>
                <tbody>
-                 ${rows.map(({student,state,current})=>`
-                   <tr class="${current?'':'is-former'}">
-                     <td>${esc(student.studentName||'Unnamed student')}</td>
-                     <td>${esc(student.parentName||'')}</td>
-                     <td>${esc(student.parentEmail||'')}</td>
-                     <td>${esc(state)}</td>
-                     <td><button type="button" class="linkbtn" data-group-roster-open="${esc(student.id)}">Open account &rarr;</button></td>
-                   </tr>`).join('')}
+                 ${rows.map(({student,state,current})=>
+                   vfRosterEditing===`${c.id}:${student.id}`
+                     ? editRow(student)
+                     : `<tr class="${current?'':'is-former'} ${selected.has(student.id)?'is-selected':''}">
+                         <td class="vf-roster-check"><input type="checkbox" data-roster-pick="${esc(student.id)}" ${selected.has(student.id)?'checked':''} aria-label="Select ${esc(student.studentName||'student')}"></td>
+                         <td>${esc(student.studentName||'Unnamed student')}${student.grade?` <span class="muted">· Gr ${esc(student.grade)}</span>`:''}</td>
+                         <td>${esc(student.parentName||'')}</td>
+                         <td>${esc(student.parentEmail||'')}</td>
+                         <td>${esc(student.parentPhone||'')}</td>
+                         <td>${esc(state)}</td>
+                         <td class="vf-roster-row-actions">
+                           <button type="button" class="linkbtn" data-roster-edit="${esc(student.id)}">Edit</button>
+                           <button type="button" class="linkbtn" data-group-roster-open="${esc(student.id)}">Open account &rarr;</button>
+                         </td>
+                       </tr>`
+                 ).join('')}
                </tbody>
              </table></div>`
-          : '<p class="muted">No students in this group yet. Upload a roster on the Students page.</p>'
+          : '<p class="muted">No students in this group yet. Click "+ Add a student", or upload a roster on the Students page.</p>'
       }
     </details>
   `;
 }
 
+function vfRedrawGroup(){
+  renderSelectedClassDetails();
+}
+
 function vfWireGroupRoster(box,c){
+
   const details=box.querySelector('[data-group-roster]');
-  if(details){
-    details.addEventListener('toggle',()=>{
-      if(details.open){ vfOpenGroupRosters.add(c.id); }
-      else{ vfOpenGroupRosters.delete(c.id); }
-    });
+  if(!details){
+    return;
   }
-  box.querySelectorAll('[data-group-roster-open]').forEach(button=>{
+
+  details.addEventListener('toggle',()=>{
+    if(details.open){ vfOpenGroupRosters.add(c.id); }
+    else{ vfOpenGroupRosters.delete(c.id); }
+  });
+
+  const selected=vfRosterSelection(c.id);
+  const rows=vfGroupRosterRows(c);
+  const chosenRows=()=>rows.filter(row=>selected.has(row.student.id));
+
+  details.querySelectorAll('[data-group-roster-open]').forEach(button=>{
     button.onclick=()=>openStudentCommandCenter(button.dataset.groupRosterOpen);
   });
+
+  details.querySelectorAll('[data-roster-pick]').forEach(box=>{
+    box.onchange=()=>{
+      if(box.checked){ selected.add(box.dataset.rosterPick); }
+      else{ selected.delete(box.dataset.rosterPick); }
+      vfRedrawGroup();
+    };
+  });
+
+  const all=details.querySelector('[data-roster-all]');
+  if(all){
+    all.onchange=()=>{
+      selected.clear();
+      if(all.checked){ rows.forEach(row=>selected.add(row.student.id)); }
+      vfRedrawGroup();
+    };
+  }
+
+  /* ---- edit one student ---- */
+  details.querySelectorAll('[data-roster-edit]').forEach(button=>{
+    button.onclick=()=>{ vfRosterEditing=`${c.id}:${button.dataset.rosterEdit}`; vfRosterAdding=''; vfRedrawGroup(); };
+  });
+  const cancelEdit=details.querySelector('[data-roster-edit-cancel]');
+  if(cancelEdit){
+    cancelEdit.onclick=()=>{ vfRosterEditing=''; vfRedrawGroup(); };
+  }
+  const saveEdit=details.querySelector('[data-roster-edit-save]');
+  if(saveEdit){
+    saveEdit.onclick=async()=>{
+      const studentId=saveEdit.dataset.rosterEditSave;
+      const student=students.find(item=>item.id===studentId);
+      const row=saveEdit.closest('tr');
+      const value=key=>String(row.querySelector(`[data-roster-field="${key}"]`)?.value||'').trim();
+      const fields={
+        studentFirst:value('studentFirst'),
+        studentLast:value('studentLast'),
+        grade:value('grade'),
+        parentName:value('parentName'),
+        parentEmail:value('parentEmail'),
+        parentPhone:value('parentPhone')
+      };
+      fields.studentName=[fields.studentFirst,fields.studentLast].filter(Boolean).join(' ');
+      if(!fields.studentName){
+        return toast('The student needs a name.');
+      }
+      saveEdit.disabled=true;
+      try{
+        await setDoc(doc(db,'vendors',user.uid,'students',studentId),{...fields,updatedAt:serverTimestamp()},{merge:true});
+        Object.assign(student,fields);
+        /* The name and parent details are copied onto charges, payments, certificates and invoices. */
+        await vfFanOutStudentDetails(student);
+        for(const service of services.filter(item=>item.studentId===studentId && item.studentName!==fields.studentName)){
+          await setDoc(doc(db,'vendors',user.uid,'services',service.id),{studentName:fields.studentName,updatedAt:serverTimestamp()},{merge:true});
+        }
+        await log('Student updated',`${fields.studentName}'s details were edited from the ${c.name||'group'} roster.`,'Manual');
+        vfRosterEditing='';
+        await refreshAll();
+        vfRedrawGroup();
+        toast(`${fields.studentName} updated.`);
+      }catch(error){
+        console.error(error);
+        saveEdit.disabled=false;
+        vfShowStickyError('The student could not be saved.',error?.message||'Please try again.');
+      }
+    };
+  }
+
+  /* ---- add a student ---- */
+  const openAdd=details.querySelector('[data-roster-add-open]');
+  if(openAdd){
+    openAdd.onclick=()=>{ vfRosterAdding=c.id; vfRosterEditing=''; vfRedrawGroup(); details.querySelector('[data-roster-add-search]')?.focus(); };
+  }
+  const addBox=details.querySelector('.vf-roster-add');
+  if(addBox){
+    const mode=()=>addBox.querySelector(`input[name="vfRosterAddMode-${c.id}"]:checked`)?.value||'existing';
+    addBox.querySelectorAll(`input[name="vfRosterAddMode-${c.id}"]`).forEach(radio=>{
+      radio.onchange=()=>{
+        vfRosterAddMode=mode();
+        addBox.querySelector('[data-roster-add-existing]').classList.toggle('hidden',mode()!=='existing');
+        addBox.querySelector('[data-roster-add-new]').classList.toggle('hidden',mode()!=='new');
+        addBox.querySelector('[data-roster-add-csv]').classList.toggle('hidden',mode()!=='csv');
+        addBox.querySelector('[data-roster-add-buttons]').classList.toggle('hidden',mode()==='csv');
+      };
+    });
+
+    /* A CSV: the same review as New semester rosters, locked to this group. */
+    const csvInput=addBox.querySelector('[data-roster-csv]');
+    csvInput.onchange=()=>{
+      vfBulkRosters=[];
+      vfBulkReviewBox='#vfGroupCsvReview';
+      vfBulkForceGroup=c.id;
+      vfReadBulkRosterFiles(csvInput.files);
+      csvInput.value='';
+    };
+    if(vfBulkForceGroup===c.id && vfBulkRosters.length){
+      vfBulkReviewBox='#vfGroupCsvReview';
+      renderBulkRosterReview();
+    }
+
+    const searchInput=addBox.querySelector('[data-roster-add-search]');
+    const pickExisting=()=>{
+      const text=String(searchInput.value||'').trim().toLowerCase();
+      if(!text){ return null; }
+      return students.find(student=>{
+        const label=`${student.studentName||''}${student.parentEmail?` (${student.parentEmail})`:''}`.toLowerCase();
+        return label===text || String(student.studentName||'').toLowerCase()===text;
+      })||null;
+    };
+
+    /* Typing a new student who is already in VendorFlow: say so before a duplicate is made. */
+    const newMatch=addBox.querySelector('[data-roster-new-match]');
+    addBox.querySelectorAll('[data-roster-new]').forEach(input=>{
+      input.addEventListener('input',()=>{
+        const get=key=>String(addBox.querySelector(`[data-roster-new="${key}"]`)?.value||'').trim();
+        const name=[get('studentFirst'),get('studentLast')].filter(Boolean).join(' ');
+        const match=name.split(' ').length>1 ? vfMatchRosterStudent({studentName:name,parentEmail:get('parentEmail')},students) : {result:'new'};
+        const hit=match.result==='returning' ? students.find(student=>student.id===match.matchId) : null;
+        newMatch.classList.toggle('hidden',!hit);
+        newMatch.textContent=hit ? `${hit.studentName}${hit.parentEmail?` (${hit.parentEmail})`:''} is already in VendorFlow. Saving will add that student instead of making a duplicate.` : '';
+      });
+    });
+
+    addBox.querySelectorAll('[data-roster-add-cancel]').forEach(button=>button.onclick=()=>{
+      vfRosterAdding='';
+      if(vfBulkForceGroup){ vfBulkForceGroup=''; vfBulkRosters=[]; vfBulkReviewBox='#vfBulkRosterReview'; }
+      vfRedrawGroup();
+    });
+    addBox.querySelector('[data-roster-add-save]').onclick=async event=>{
+      const button=event.currentTarget;
+      let row;
+      if(mode()==='existing'){
+        const student=pickExisting();
+        if(!student){
+          return toast('Choose a student from the list.');
+        }
+        row={
+          studentFirst:student.studentFirst||'',studentLast:student.studentLast||'',studentName:student.studentName||'',
+          parentName:student.parentName||'',parentEmail:student.parentEmail||'',parentPhone:student.parentPhone||'',
+          grade:student.grade||'',status:'Active',matchStudentId:student.id
+        };
+      }else{
+        const get=key=>String(addBox.querySelector(`[data-roster-new="${key}"]`)?.value||'').trim();
+        row={
+          studentFirst:get('studentFirst'),studentLast:get('studentLast'),grade:get('grade'),
+          parentName:get('parentName'),parentEmail:get('parentEmail'),parentPhone:get('parentPhone'),status:'Active'
+        };
+        row.studentName=[row.studentFirst,row.studentLast].filter(Boolean).join(' ');
+        if(!row.studentFirst){
+          return toast('Enter the student\'s first name.');
+        }
+        const match=vfMatchRosterStudent(row,students);
+        if(match.result==='returning'){
+          row.matchStudentId=match.matchId;
+        }
+      }
+      button.disabled=true;
+      try{
+        await vfAddStudentsToGroup(c,[row]);
+        vfRosterAdding='';
+        await refreshAll();
+        vfRedrawGroup();
+        toast(`${row.studentName} added to ${c.name||'the group'}.`);
+      }catch(error){
+        console.error(error);
+        button.disabled=false;
+        vfShowStickyError('The student could not be added.',error?.message||'Please try again.');
+      }
+    };
+  }
+
+  /* ---- several at once ---- */
+  details.querySelectorAll('[data-roster-bulk]').forEach(button=>{
+    button.onclick=()=>vfRosterBulk(c,button.dataset.rosterBulk,chosenRows(),button);
+  });
+  const copy=details.querySelector('[data-roster-copy]');
+  if(copy){
+    copy.onchange=()=>{
+      const target=classes.find(item=>item.id===copy.value);
+      if(target){
+        vfRosterBulk(c,'copy',chosenRows(),copy,target);
+      }
+    };
+  }
+}
+
+/*
+ * Puts students in a group the way a roster upload does: a row in
+ * the group's roster list, then syncRosterToCoreRecords, which finds
+ * or makes the student and gives them the group's service and charges.
+ */
+async function vfAddStudentsToGroup(c,rows){
+  const col=collection(db,'vendors',user.uid,'classes',c.id,'students');
+  const listed=new Set((await getDocs(col)).docs.map(d=>normalizedName(d.data().studentName)));
+  const written=[];
+  for(const row of rows){
+    const existing=row.matchStudentId ? students.find(s=>s.id===row.matchStudentId) : null;
+    const name=normalizedName(existing?.studentName||row.studentName);
+    if(listed.has(name)){
+      written.push(row);
+      continue;
+    }
+    listed.add(name);
+    const ref=doc(col);
+    const {matchStudentId,...data}=row;
+    await setDoc(ref,{...data,status:'Active',source:'Added by hand',createdAt:serverTimestamp()});
+    written.push({...row,id:ref.id});
+  }
+  await syncRosterToCoreRecords(c,written);
+  /* Someone who had left this group and is put back gets the group's normal charges again. */
+  for(const row of written){
+    if(row.matchStudentId){
+      await applyRosterFinancialStatus(c,{coreStudentId:row.matchStudentId,studentName:row.studentName},'Active');
+    }
+  }
+  await log(
+    'Students added to group',
+    `${written.map(row=>row.studentName).join(', ')} added to ${c.name||'a group'}.`,
+    'Manual'
+  );
+}
+
+/* The roster-list rows (the CSV copy) for these students in this group. */
+async function vfGroupRosterDocsFor(c,studentList){
+  const snap=await getDocs(collection(db,'vendors',user.uid,'classes',c.id,'students'));
+  const ids=new Set(studentList.map(s=>s.id));
+  const names=new Set(studentList.map(s=>normalizedName(s.studentName)));
+  return snap.docs.filter(d=>ids.has(d.data().coreStudentId) || names.has(normalizedName(d.data().studentName)));
+}
+
+async function vfRosterBulk(c,action,chosen,control,target){
+
+  const selected=vfRosterSelection(c.id);
+
+  if(action==='clear'){
+    selected.clear();
+    return vfRedrawGroup();
+  }
+
+  if(!chosen.length){
+    return;
+  }
+
+  const names=list=>list.map(row=>row.student.studentName||'Student');
+  const preview=list=>{
+    const all=names(list);
+    return all.slice(0,6).join(', ')+(all.length>6?` and ${all.length-6} more`:'');
+  };
+
+  if(action==='email'){
+    const emails=[...new Set(chosen.map(row=>String(row.student.parentEmail||'').trim()).filter(Boolean))];
+    window.location.href=`mailto:?bcc=${encodeURIComponent(emails.join(','))}&subject=${encodeURIComponent(c.name||'')}`;
+    return;
+  }
+
+  let done='';
+
+  try{
+
+    if(action==='remove'){
+      const list=chosen.filter(row=>row.current);
+      if(!confirm(
+        `Remove ${preview(list)} from ${c.name}?\n\n`+
+        `What they have already paid for this group is kept, and anything still unpaid for it is cancelled. `+
+        `Their accounts and history stay. You can put them back later.`
+      )){ return; }
+      control.disabled=true;
+      for(const row of list){
+        await applyRosterFinancialStatus(c,{coreStudentId:row.student.id,studentName:row.student.studentName},'Removed');
+      }
+      for(const d of await vfGroupRosterDocsFor(c,list.map(row=>row.student))){
+        await setDoc(d.ref,{status:'Removed',droppedAt:serverTimestamp(),updatedAt:serverTimestamp()},{merge:true});
+      }
+      await log('Students removed from group',`${names(list).join(', ')} removed from ${c.name}. What they paid is kept; anything unpaid for the group was cancelled.`,'Manual');
+      done=`${list.length} student${list.length===1?'':'s'} removed from ${c.name}.`;
+    }
+
+    if(action==='restore'){
+      const list=chosen.filter(row=>!row.current && row.state==='Left the group');
+      control.disabled=true;
+      for(const row of list){
+        await applyRosterFinancialStatus(c,{coreStudentId:row.student.id,studentName:row.student.studentName},'Active');
+      }
+      for(const d of await vfGroupRosterDocsFor(c,list.map(row=>row.student))){
+        await setDoc(d.ref,{status:'Active',updatedAt:serverTimestamp()},{merge:true});
+      }
+      await log('Students put back in group',`${names(list).join(', ')} put back in ${c.name}.`,'Manual');
+      done=`${list.length} student${list.length===1?'':'s'} put back in ${c.name}.`;
+    }
+
+    if(action==='copy'){
+      if(!confirm(
+        `Add ${preview(chosen)} to ${target.name}?\n\n`+
+        `They stay in ${c.name} too, and get ${target.name}'s charges and payment schedule.`
+      )){ control.value=''; return; }
+      control.disabled=true;
+      await vfAddStudentsToGroup(target,chosen.map(row=>({
+        studentFirst:row.student.studentFirst||'',studentLast:row.student.studentLast||'',studentName:row.student.studentName||'',
+        parentName:row.student.parentName||'',parentEmail:row.student.parentEmail||'',parentPhone:row.student.parentPhone||'',
+        grade:row.student.grade||'',status:'Active',matchStudentId:row.student.id
+      })));
+      done=`${chosen.length} student${chosen.length===1?'':'s'} added to ${target.name}.`;
+    }
+
+    if(action==='delete'){
+      const studentIds=new Set(chosen.map(row=>row.student.id));
+      const groupServices=services.filter(service=>service.classId===c.id && studentIds.has(service.studentId));
+      const serviceIds=new Set(groupServices.map(service=>service.id));
+      const charges=obligations.filter(o=>serviceIds.has(o.serviceId) || (o.classId===c.id && studentIds.has(o.studentId)));
+      const chargeIds=new Set(charges.map(o=>o.id));
+      const owed=charges.reduce((sum,o)=>sum+Number(o.remainingAmount ?? o.amount ?? 0),0);
+      if(!confirm(
+        `Delete ${preview(chosen)} from ${c.name}?\n\n`+
+        `Use this for students added by mistake. It removes them from this group as if they were never in it, `+
+        `along with ${charges.length} charge${charges.length===1?'':'s'} for this group${owed>0.009?` (${money(owed)} still owed)`:''}.\n\n`+
+        `The students stay in your Student Directory, and any payments they made stay on their accounts. `+
+        `To keep what they paid as the group's price, use "Remove from group" instead.`
+      )){ return; }
+      control.disabled=true;
+      const refs=[
+        ...(await vfGroupRosterDocsFor(c,chosen.map(row=>row.student))).map(d=>d.ref),
+        ...reviews.filter(r=>r.id && !String(r.id).startsWith('overdue-invoice-') && chargeIds.has(r.obligationId)).map(r=>doc(db,'vendors',user.uid,'review',r.id)),
+        ...charges.map(o=>doc(db,'vendors',user.uid,'obligations',o.id)),
+        ...groupServices.map(service=>doc(db,'vendors',user.uid,'services',service.id))
+      ];
+      for(let start=0;start<refs.length;start+=400){
+        const batch=writeBatch(db);
+        refs.slice(start,start+400).forEach(ref=>batch.delete(ref));
+        await batch.commit();
+      }
+      await log('Students deleted from group',`${names(chosen).join(', ')} deleted from ${c.name} with ${charges.length} charge(s). Students, payments and certificates kept.`,'Manual');
+      done=`${chosen.length} student${chosen.length===1?'':'s'} deleted from ${c.name}.`;
+    }
+
+  }catch(error){
+    console.error(error);
+    if(control){ control.disabled=false; }
+    return vfShowStickyError('That could not be finished.',`${error?.message||'Please try again.'}`);
+  }
+
+  selected.clear();
+  await refreshAll();
+  vfRedrawGroup();
+  if(done){
+    toast(done);
+  }
 }
 
 
@@ -13061,7 +13534,7 @@ function renderSelectedClassDetails(){
     return;
   }
 
-  if(vfGroupTemplateEditing && box.contains(document.activeElement) && document.activeElement.matches('input,textarea')){
+  if((vfGroupTemplateEditing || vfRosterEditing || vfRosterAdding) && box.contains(document.activeElement) && document.activeElement.matches('input,textarea,select')){
     return;
   }
 
@@ -17258,6 +17731,10 @@ function vfNameWordsLoose(text){
 let vfBulkRosters=[];
 let vfBulkSaving=false;
 
+/* Where the review shows, and a group it is locked to (from a group's "+ Add a student"). */
+let vfBulkReviewBox='#vfBulkRosterReview';
+let vfBulkForceGroup='';
+
 async function vfReadBulkRosterFiles(fileList){
 
   const files=[...fileList].filter(file=>/\.csv$/i.test(file.name));
@@ -17301,7 +17778,7 @@ async function vfReadBulkRosterFiles(fileList){
         key:`${file.name}|${title}|${Math.random().toString(36).slice(2,8)}`,
         fileName:file.name,
         title:label,
-        groupId:vfBulkGroupFor(label),
+        groupId:vfBulkForceGroup||vfBulkGroupFor(label),
         rows:titleRows
       });
     });
@@ -17363,7 +17840,7 @@ function vfBulkSummary(){
 
 function renderBulkRosterReview(){
 
-  const box=$('#vfBulkRosterReview');
+  const box=$(vfBulkReviewBox);
   if(!box){
     return;
   }
@@ -17595,8 +18072,17 @@ async function vfSaveBulkRosters(button){
     ? vfBulkRosters.filter(roster=>failures.some(f=>f.startsWith(`${roster.title}:`)))
     : [];
 
+  if(vfBulkForceGroup && !failures.length){
+    vfRosterAdding='';
+    vfBulkForceGroup='';
+    vfBulkReviewBox='#vfBulkRosterReview';
+  }
+
   await refreshAll();
   renderBulkRosterReview();
+  if($('#classDetailsCard') && !$('#classDetailsCard').classList.contains('hidden')){
+    renderSelectedClassDetails();
+  }
 
   if(failures.length){
     vfShowStickyError('Some rosters were not saved.',failures.join(' · '));
@@ -17619,6 +18105,11 @@ if($('#vfBulkRosterToggle')){
     if(wasOpen){
       return;
     }
+    vfBulkReviewBox='#vfBulkRosterReview';
+    if(vfBulkForceGroup){
+      vfBulkForceGroup='';
+      vfBulkRosters=[];
+    }
     card.classList.remove('hidden');
     renderBulkRosterReview();
     card.scrollIntoView({behavior:'smooth',block:'nearest'});
@@ -17627,6 +18118,8 @@ if($('#vfBulkRosterToggle')){
 
 if($('#vfBulkRosterFiles')){
   $('#vfBulkRosterFiles').onchange=event=>{
+    vfBulkReviewBox='#vfBulkRosterReview';
+    vfBulkForceGroup='';
     vfReadBulkRosterFiles(event.target.files);
     event.target.value='';
   };
@@ -17638,6 +18131,8 @@ if($('#vfBulkRosterDrop')){
   ['dragleave','drop'].forEach(name=>drop.addEventListener(name,()=>drop.classList.remove('is-dragging')));
   drop.addEventListener('drop',event=>{
     event.preventDefault();
+    vfBulkReviewBox='#vfBulkRosterReview';
+    vfBulkForceGroup='';
     vfReadBulkRosterFiles(event.dataTransfer.files);
   });
 }
@@ -63465,15 +63960,16 @@ function closeBetaGettingStartedGuide(){
 }
 
 const vfBetaTutorialSteps=[
-  {view:'dashboard',target:'#dashboardView',title:'Your VendorFlow Home',text:'Start with Notifications. VendorFlow puts decisions, warnings, reminders, and anything needing your attention there.'},
+  {view:'dashboard',target:'#dashboardView',title:'Scheduled: What Happens Next',text:'This page lists everything VendorFlow will do on its own -- invoices, reminder emails, late fees -- and when. Run any of it now, change its date, or cancel it. Decisions that need you wait in Notifications.'},
   {view:'review',target:'[data-view="review"]',title:'You Stay In Control',text:'VendorFlow never quietly guesses. Review uncertain items here, correct them, ignore them, or open the original source information.'},
   {view:'classes',target:'[data-view="classes"]',title:'Create Every Group and Service',text:'Create each group, tutoring service, or other service. Each one can have its own price, schedule, payment terms, and roster.'},
-  {view:'classes',target:'#classSelect',title:'One Roster Per Group',text:'Choose a group, upload or enter its students, then choose the next group and repeat until every roster is entered.'},
+  {view:'classes',target:'#classSelect',title:'Each Group Has a Roster',text:'Choose a group and open its Roster to add a student (new, from your Student Directory, or a whole CSV), edit details, or tick several to remove, move, email or delete at once. To load every roster at once, use Students > New semester rosters.'},
   {view:'payments',target:'[data-view="payments"]',title:'Payments: Two Ways',text:'Enter payments directly here or import a statement. You can also forward a detailed payment email to your private VendorFlow address.'},
   {view:'certificates',target:'[data-view="certificates"]',title:'Certificates: Two Ways',text:'Upload one certificate, bulk upload saved PDFs, or forward a certificate email to VendorFlow.'},
   {view:'inbox',target:'[data-view="inbox"]',title:'Your VendorFlow Email',text:'VendorFlow reads trusted forwarded messages, processes clear information, and sends uncertain information to Notifications instead of guessing.'},
   {view:'students',target:'[data-view="students"]',title:'Complete Student Accounts',text:'Open any student to see services, charges, payments, certificates, refunds, balances, and the complete financial trail.'},
   {view:'invoices',target:'[data-view="invoices"]',title:'Charter Invoicing',text:'Review invoices, control invoice numbering and timing, and approve the recipient and email before it is sent.'},
+  {view:'settings',target:'#emailTemplatesSettings',title:'Your Email Wording',text:'Every email VendorFlow writes -- invoices, reminders, past due notices, receipts -- is in Settings > Email templates. Change the wording, see a preview, or reset to the original.'},
   {view:'history',target:'[data-view="history"]',title:'Everything Is Recorded',text:'Actions shows what happened, when it happened, and whether it was manual, imported, or automated. You can always investigate and correct your records.'},
   {view:'dashboard',target:'#dashboardView',title:'VendorFlow Works With You',text:'Use the website when you want direct control, or send VendorFlow the information by email. Either way, you remain informed and have the final say.'}
 ];
@@ -63533,11 +64029,12 @@ function installBetaGettingStartedGuide(){
         <button type="button" data-setup-view="account"><strong>1. Business Profile</strong><span>Check your business name, address, contact information, and payment instructions.</span></button>
         <button type="button" data-setup-view="charters"><strong>2. Charter Schools</strong><span>Add every charter school or organization your business works with.</span></button>
         <button type="button" data-setup-view="classes"><strong>3. Create All Groups and Services</strong><span>Create each group, tutoring service, or other service you currently provide.</span></button>
-        <button type="button" data-setup-view="classes"><strong>4. Add Each Group Roster</strong><span>Choose one group, upload or enter its students, then repeat for every other group.</span></button>
+        <button type="button" data-setup-view="students"><strong>4. Add Your Rosters</strong><span>On Students, press New semester rosters and drop in every class CSV at once. VendorFlow puts each in the matching group and shows who is new before saving. To add or change a few students later, open a group's Roster on the Groups page.</span></button>
         <button type="button" data-setup-view="payments"><strong>5. Previous Payments</strong><span>Import a payment statement or record payments already received before using VendorFlow.</span></button>
         <button type="button" data-setup-view="certificates"><strong>6. Existing Certificates</strong><span>Bulk upload certificate PDFs already saved on your computer or cloud drive.</span></button>
         <button type="button" data-setup-view="students"><strong>7. Check Student Accounts</strong><span>Confirm each student's services, payments, certificates, and balance.</span></button>
-        <button type="button" data-setup-view="dashboard"><strong>8. Start Using VendorFlow</strong><span>Return to Notifications and begin regular work.</span></button>
+        <button type="button" data-setup-view="settings"><strong>8. Check Your Email Wording</strong><span>Settings &gt; Email templates holds every email VendorFlow writes for you. Change any wording, with a preview.</span></button>
+        <button type="button" data-setup-view="dashboard"><strong>9. Start Using VendorFlow</strong><span>The Scheduled page shows what VendorFlow will do and when; Notifications holds what needs your OK.</span></button>
       </div>
     </section>`;
   document.body.appendChild(guide);
@@ -63915,7 +64412,7 @@ function vfTutorialSlides(){
         'Not a file? The same panel adds a student, a group, a charge, a payment, an expense, or a to-do.'
       ],
       result:'You stop having to know which page a thing belongs on. Nothing about how VendorFlow checks and records it changes — you simply arrive by a shorter route.',
-      actionView:'dashboard',actionLabel:'Back to Dashboard'
+      actionView:'dashboard',actionLabel:'Back to Scheduled'
     },
     {
       eyebrow:'Set up once',
@@ -63925,10 +64422,10 @@ function vfTutorialSlides(){
       imageAlt:'The Groups page: each group with its price, schedule, payment terms and student count.',
       task:'Add a group and its students',
       steps:[
-        'Open Groups and create the group with its price, schedule, and payment terms.',
-        'At your learning center, choose Download CSV where you see that group roster.',
-        'Upload that file to the saved group — from your computer, or straight from Google Drive or Dropbox.',
-        'Repeat for every group. Add tutoring-only students by hand when needed.'
+        'Open Groups and create each group with its price, schedule, and payment terms.',
+        'At your learning center, choose Download CSV where you see each group roster.',
+        'On the Students page, press New semester rosters and drop in every CSV at once. VendorFlow puts each one in the group with the matching name and shows you who is returning and who is new before saving.',
+        'To change a roster later, open the group\u2019s Roster on the Groups page: add a student (new, existing, or a CSV), edit details, or tick several to remove, move or email at once.'
       ],
       result:'VendorFlow creates the student directory and connects every student to the correct service and charges.',
       actionView:'classes',actionLabel:'Open Groups'
@@ -64164,7 +64661,8 @@ const VF_SETUP_GROUPS=[
   {
     key:'people',
     title:'Who you work with',
-    items:['charters','students','groups']
+    /* Groups first: a roster upload puts each roster into the group with the matching name. */
+    items:['charters','groups','students']
   },
 
   {
@@ -64327,13 +64825,17 @@ const VF_SETUP_ITEMS=[
     view:'students',
     action:'Open Students',
     body:`
-      <p>Most learning centers let you download your roster as a CSV.
-      Upload it and VendorFlow reads the names, parents and
-      emails.</p>
-      <p>If your file lists a group name or period, upload everyone at
-      once -- VendorFlow will sort them into groups for you.</p>
-      <p>No roster? Make your own spreadsheet, save it as a CSV,
-      upload that. You can fix anything afterward.</p>`,
+      <p>Most learning centers let you download each class roster as a
+      CSV. On Students, press <strong>New semester rosters</strong> and
+      drop in every file at once (or one CSV with all your classes).
+      VendorFlow puts each roster in the group with the matching name
+      and shows you who is new before anything is saved.</p>
+      <p>Students already in VendorFlow are matched, not added twice --
+      even when a file spells a name differently.</p>
+      <p>Just a few students? Open the group's <strong>Roster</strong>
+      on the Groups page and add them there, one at a time or from a
+      CSV. No roster at all? Make your own spreadsheet and save it as a
+      CSV.</p>`,
     done:()=>
       students.some(student=>!vfStudentIsArchived(student))
   },
@@ -64347,9 +64849,12 @@ const VF_SETUP_ITEMS=[
       <p>A group is whatever you bill for -- a class, tutoring, a
       camp. It holds the price, late fee, due dates and invoice
       timing, so you set those once instead of per student.</p>
-      <p>Uploaded a roster? Your groups are already suggested. Just
-      add the money side.</p>
-      <p>Three classes that cost the same? Keep them as one group.</p>`,
+      <p>Make your groups before uploading rosters, so each roster has
+      a group to go into. Three classes that cost the same? Keep them as
+      one group.</p>
+      <p>Every group has a <strong>Roster</strong> (click the arrow to
+      open it): add a student, edit details, or tick several to remove,
+      move or email at once.</p>`,
     done:()=>
       classes.some(item=>!item.archived) ||
       services.some(service=>!service.deleted)
@@ -64411,7 +64916,10 @@ const VF_SETUP_ITEMS=[
       reminders, late fee notices.</p>
       <p>These are the defaults for new groups -- you can change them
       for one group later. Nothing sends until you turn automation
-      on.</p>`,
+      on.</p>
+      <p>Want different wording? <strong>Settings &gt; Email
+      templates</strong> holds every email VendorFlow writes, with a
+      preview. A group can also have its own wording.</p>`,
     done:()=>
       Object.keys(profile?.notificationDefaults||{}).length>0
   },
@@ -64443,7 +64951,10 @@ const VF_SETUP_ITEMS=[
       Notifications and waits for you. <strong>On</strong> means it
       just does it.</p>
       <p>New to this? Leave them off for a couple of weeks and watch
-      what it proposes.</p>`,
+      what it proposes.</p>
+      <p>The <strong>Scheduled</strong> page lists everything VendorFlow
+      will do and when. You can run any of it now, move its date, or
+      cancel it.</p>`,
     done:()=>
       Object.keys(profile?.automations||{}).length>0
   }
@@ -64990,7 +65501,7 @@ function vfOpenRealInteractiveTutorial(){
    duplicated or reimplemented here.
    ========================================================== */
 
-const VF_WIZARD_STEPS=['intro','paymentMethods','notifications','classes','certificates','payments','invoicing','finish'];
+const VF_WIZARD_STEPS=['intro','paymentMethods','notifications','classes','rosters','certificates','payments','invoicing','finish'];
 
 /*
  * The wizard remembers which step a vendor was on using localStorage,
@@ -65030,13 +65541,18 @@ const VF_WIZARD_STEP_INFO={
   },
   notifications:{
     title:'Default parent notifications',
-    instruction:'Choose which emails VendorFlow sends by default every time you create a new class. This only sets the starting point -- you can still turn any of these on or off for a specific class afterward.',
+    instruction:'Choose which emails VendorFlow sends by default every time you create a new class. This only sets the starting point -- you can still turn any of these on or off for a specific class afterward. To change the wording of any email, go to Settings > Email templates (or a group\u2019s own wording on the Groups page) anytime.',
     viewId:'notificationDefaultsSettings'
   },
   classes:{
     title:'Create your classes',
-    instruction:'Create each class or service you offer, then upload that class\u2019s student roster as a CSV. Repeat for every class -- you can also duplicate a class you already made and change what\u2019s different. Click Next once every class and roster is loaded.',
+    instruction:'Create each class or service you offer. You can upload a class\u2019s roster CSV right after saving it, or skip that and add every roster at once on the next step. You can also duplicate a class you already made and change what\u2019s different. Click Next once every class is made.',
     viewId:'classesView'
+  },
+  rosters:{
+    title:'Add your students',
+    instruction:'Drop in every class\u2019s roster CSV at once (or one CSV with all your classes). VendorFlow puts each roster in the class with the matching name, finds students it already has so nobody is added twice, and shows you everything before saving. Already loaded your rosters? Click Next. Later, open any group\u2019s Roster on the Groups page to add a student, edit details, or remove, move or email several at once.',
+    viewId:'vfBulkRosterCard'
   },
   certificates:{
     title:'Add certificates you already have',
@@ -65075,8 +65591,15 @@ function vfWizardAdopt(viewId){
   try{
 
     vfWizardAdoptedNode=node;
-    vfWizardAdoptedSlot={parent:node.parentNode,next:node.nextSibling};
+    vfWizardAdoptedSlot={parent:node.parentNode,next:node.nextSibling,wasHidden:node.classList.contains('hidden')};
     node.classList.add('vf-wizard-adopted');
+    node.classList.remove('hidden');
+
+    if(viewId==='vfBulkRosterCard' && typeof renderBulkRosterReview==='function'){
+      vfBulkReviewBox='#vfBulkRosterReview';
+      vfBulkForceGroup='';
+      renderBulkRosterReview();
+    }
 
     $('#vfWizardBody').appendChild(node);
 
@@ -65108,6 +65631,9 @@ function vfWizardRestoreAdopted(){
       }
 
       vfWizardAdoptedNode.classList.remove('vf-wizard-adopted');
+      if(vfWizardAdoptedSlot.wasHidden){
+        vfWizardAdoptedNode.classList.add('hidden');
+      }
       vfWizardAdoptedSlot.parent.insertBefore(
         vfWizardAdoptedNode,
         vfWizardAdoptedSlot.next
@@ -65224,6 +65750,12 @@ function vfRenderWizardStep(){
       <div class="vf-wizard-finish">
         <h3>Setup complete!</h3>
         <p>Your classes, certificates, and payments are loaded. VendorFlow is ready to use.</p>
+        <p>Good to know:</p>
+        <ul>
+          <li><strong>Scheduled</strong> (first in the menu) lists everything VendorFlow will do on its own -- invoices, reminders, late fees -- with Run now, Edit date and Cancel.</li>
+          <li><strong>Groups</strong>: open a group\u2019s Roster to add, edit, remove or move students.</li>
+          <li><strong>Settings &gt; Email templates</strong> holds the wording of every email VendorFlow writes for you.</li>
+        </ul>
         <p><strong>One more step:</strong> VendorFlow won't send anything automatically yet. Click the <strong>Ready?</strong> button in the header whenever you're truly done setting up -- that's what turns on payment reminders, past-due notices, invoice generation, and certificate-received emails.</p>
         <p class="vf-wizard-finish-next-step">
           Your next step is probably to forward any relevant emails to
@@ -65288,7 +65820,7 @@ function vfWizardGo(index){
 }
 
 function vfOpenWizard(){
-  vfWizardStepUnlocked={paymentMethods:false,notifications:false,classes:false,certificates:false,payments:false,invoicing:false};
+  vfWizardStepUnlocked={paymentMethods:false,notifications:false,classes:false,rosters:true,certificates:false,payments:false,invoicing:false};
   vfWizardClassesStarted=false;
   vfWizardCertBatchEverRan=false;
   // Re-sync to this account's own saved progress, not whichever
@@ -65594,7 +66126,7 @@ function installVfReadyModal(){
 
 installVfReadyModal();
 
-let vfWizardStepUnlocked={paymentMethods:false,notifications:false,classes:false,certificates:false,payments:false,invoicing:false};
+let vfWizardStepUnlocked={paymentMethods:false,notifications:false,classes:false,rosters:true,certificates:false,payments:false,invoicing:false};
 let vfWizardClassesStarted=false;
 let vfWizardPollTimer=null;
 let vfWizardCertPromptShown=false;
@@ -65792,7 +66324,7 @@ function vfWizardAskAnotherClass(){
   };
   $('#vfWizardAnotherClassDone').onclick=()=>{
     vfWizardUnlock('classes');
-    vfWizardHideStepPrompt();
+    vfWizardShowStepPrompt(`<p>Great. Click <strong>Next</strong> to add the rosters for any classes you haven\u2019t loaded yet -- all at once.</p>`);
   };
 }
 
