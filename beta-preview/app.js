@@ -1624,13 +1624,12 @@ async function vfCreateQuickStudent(rawName,source){
     return {ok:false,reason:'Enter the student\'s name first.'};
   }
 
+    const quickMatch=
+    vfMatchRosterStudent({studentName},students);
   const existing=
-    students.find(
-      s=>
-        normalizedName(s.studentName)===
-        normalizedName(studentName)
-    );
-
+    quickMatch.result==='returning'
+      ? students.find(s=>s.id===quickMatch.matchId)
+      : null;
   /*
    * Already there. Not an error -- the vendor gets the student they
    * asked for, which is the point; they just did not need creating.
@@ -7625,9 +7624,11 @@ function vfWireGroupRoster(box,c){
         if(!row.studentFirst){
           return toast('Enter the student\'s first name.');
         }
-        const match=vfMatchRosterStudent(row,students);
-        if(match.result==='returning'){
-          row.matchStudentId=match.matchId;
+        const same=vfAskSameStudent(row);
+        if(same){
+          row.matchStudentId=same.id;
+        }else{
+          row.forceNew=true;
         }
       }
       button.disabled=true;
@@ -7678,7 +7679,7 @@ async function vfAddStudentsToGroup(c,rows){
     }
     listed.add(name);
     const ref=doc(col);
-    const {matchStudentId,...data}=row;
+    const {matchStudentId,forceNew,...data}=row;
     await setDoc(ref,{...data,status:'Active',source:'Added by hand',createdAt:serverTimestamp()});
     written.push({...row,id:ref.id});
   }
@@ -16269,12 +16270,28 @@ function renderPreview(){
   $('#saveRoster').disabled=
     importable.length===0;
 
-  $('#previewBody').innerHTML=
-    preview.map(s=>{
+    /* Who is already in VendorFlow -- the same rule as everywhere else. */
+  preview.forEach(s=>{
+    if(!String(s.studentName||'').trim() || s.vfMatch!==undefined){
+      return;
+    }
+    const match=vfMatchRosterStudent(s,students);
+    s.vfMatch=match.result;
+    s.vfMatchId=match.matchId||'';
+    s.vfCandidates=match.candidates||[];
+    s.vfChoice=match.result==='check' ? '' : null;
+  });
+  const studentLabel=id=>{
+    const other=students.find(item=>item.id===id)||{};
+    return `${other.studentName||'Student'}${other.parentEmail?` (${other.parentEmail})`:''}`;
+  };
+  const unresolved=preview.filter(s=>s.vfMatch==='check' && !s.vfChoice).length;
+  $('#saveRoster').disabled=importable.length===0 || unresolved>0;
 
+  $('#previewBody').innerHTML=
+    preview.map((s,index)=>{
       const blank=
         !String(s.studentName||'').trim();
-
       return `<tr class="${blank?'vf-roster-row-skipped':''}">
         <td>${blank?'<em>no name — will be skipped</em>':esc(s.studentName)}</td>
         <td>${esc(s.parentName)}</td>
@@ -16282,16 +16299,40 @@ function renderPreview(){
         <td>${esc(s.parentPhone)}</td>
         <td>${esc(s.status)}</td>
         <td>${esc(s.grade)}</td>
+        <td>${
+          blank ? ''
+          : s.vfMatch==='returning'
+            ? `<span class="vf-bulk-tag is-returning">Already here</span>${normalizedName(studentLabel(s.vfMatchId)).startsWith(normalizedName(s.studentName))?'':` <span class="muted">as ${esc(studentLabel(s.vfMatchId))}</span>`}`
+            : s.vfMatch==='check'
+              ? `<select class="input vf-bulk-choice" data-preview-choice="${index}">
+                   <option value="" ${!s.vfChoice?'selected':''}>Same student as…?</option>
+                   ${s.vfCandidates.map(id=>`<option value="${esc(id)}" ${s.vfChoice===id?'selected':''}>Same as ${esc(studentLabel(id))}</option>`).join('')}
+                   <option value="new" ${s.vfChoice==='new'?'selected':''}>A new student</option>
+                 </select>`
+              : '<span class="vf-bulk-tag is-new">New student</span>'
+        }</td>
       </tr>`;
     }).join('');
+
+  $$('[data-preview-choice]').forEach(select=>{
+    select.onchange=()=>{
+      preview[Number(select.dataset.previewChoice)].vfChoice=select.value;
+      renderPreview();
+    };
+  });
 
   /*
    * Said before the roster is saved, never after. A vendor finding
    * out that eight of their twelve families are missing by counting
    * the directory afterwards is the whole complaint.
    */
-  let issues=[];
-
+    let issues=[];
+  if(unresolved){
+    issues.push(
+      `${unresolved} student${unresolved===1?' might be':'s might be'} already in VendorFlow under a slightly different name. `+
+      'Choose "Same as…" or "A new student" in the last column before saving.'
+    );
+  }
   if(!importable.length){
     issues.push(
       'VendorFlow cannot find a student name in any row. '+
@@ -16413,18 +16454,27 @@ $('#saveRoster').onclick=async()=>{
     * used to be saved here and then dropped without a word further
     * down; now it is reported on the preview and never saved at all.
     */
-  const importable=vfRosterImportableRows();
-
-  importable.forEach(s=>
+    /* Each row with VendorFlow's (or the vendor's) answer to "is this someone we have?". */
+  const importable=
+    vfRosterImportableRows().map(row=>{
+      const {vfMatch,vfMatchId,vfCandidates,vfChoice,...clean}=row;
+      if(vfMatch==='returning'){ return {...clean,matchStudentId:vfMatchId}; }
+      if(vfMatch==='check'){ return vfChoice && vfChoice!=='new' ? {...clean,matchStudentId:vfChoice} : {...clean,forceNew:true}; }
+      return clean;
+    });
+  importable.forEach(s=>{
+    const {matchStudentId,forceNew,...data}=s;
+    const ref=doc(col);
+    s.id=ref.id;
     b.set(
-      doc(col),
+      ref,
       {
-        ...s,
+        ...data,
         source:'CSV import',
         createdAt:serverTimestamp()
       }
-    )
-  );
+    );
+  });
 
   let count=importable.filter(active).length;
 
@@ -17630,11 +17680,36 @@ function vfLooseNameKey(name){
   return words.length>=2 ? [...new Set(words)].sort().join(' ') : '';
 }
 
+/*
+ * For adding one student by hand: a clear match is used without asking;
+ * a possible one is put to the vendor. Returns the existing student to
+ * use, or null for a new one.
+ */
+function vfAskSameStudent(row){
+  const match=vfMatchRosterStudent(row,students);
+  if(match.result==='returning'){
+    return students.find(s=>s.id===match.matchId)||null;
+  }
+  if(match.result==='check'){
+    for(const id of match.candidates){
+      const other=students.find(s=>s.id===id);
+      if(other && confirm(
+        `Is ${row.studentName} the same student as ${other.studentName}`+
+        `${other.parentEmail?` (${other.parentEmail})`:''}, already in VendorFlow?\n\n`+
+        `OK: yes, use that student's account.\nCancel: no, this is someone new.`
+      )){
+        return other;
+      }
+    }
+  }
+  return null;
+}
+
 /* Returning, new, or worth a look -- for one roster row. */
 function vfMatchRosterStudent(row,pool){
 
   const exact=normalizedName(row.studentName);
-  const exactHits=pool.filter(s=>normalizedName(s.studentName)===exact);
+  const exactHits=pool.filter(s=>vfStudentAllNames(s).includes(exact));
   if(exactHits.length===1){
     return {result:'returning',matchId:exactHits[0].id};
   }
@@ -18010,7 +18085,8 @@ async function vfSaveBulkRosters(button){
                 ? (row.choice==='new' ? '' : row.choice)
                 : (row.result==='returning' ? row.matchId : '');
             const {skip,result,matchId,candidates,choice,sourceRow,...clean}=row;
-            return pick ? {...clean,matchStudentId:pick} : clean;
+            if(pick){ return {...clean,matchStudentId:pick}; }
+            return row.result==='check' ? {...clean,forceNew:true} : clean;
           });
 
       try{
@@ -18032,7 +18108,7 @@ async function vfSaveBulkRosters(button){
           listed.add(name);
           added+=1;
           const ref=doc(col);
-          const {matchStudentId,...data}=row;
+          const {matchStudentId,forceNew,...data}=row;
           batch.set(ref,{
             ...data,
             ...(existing ? {studentName:existing.studentName,studentFirst:existing.studentFirst||data.studentFirst,studentLast:existing.studentLast||data.studentLast} : {}),
@@ -31211,11 +31287,13 @@ async function vfCreateStudentRecord({
   const studentName=
     `${first} ${last}`;
 
+    /* The same rule as roster uploads: a clear match is the same student. */
+  const match=
+    vfMatchRosterStudent({studentName,parentEmail},students);
   const existing=
-    students.find(
-      s=>vfStudentAllNames(s).includes(normalizedName(studentName))
-    );
-
+    match.result==='returning'
+      ? students.find(s=>s.id===match.matchId)
+      : null;
   if(existing){
     return {existing};
   }
@@ -31260,43 +31338,97 @@ async function vfCreateStudentRecord({
 }
 
 
+function vfFillCoreStudentGroups(){
+  const select=$('#coreStudentGroup');
+  if(!select){
+    return;
+  }
+  const keep=select.value;
+  select.innerHTML=
+    '<option value="">No group yet</option>'+
+    classes
+      .filter(c=>!c.archived && !c.deleted)
+      .sort((a,b)=>String(a.name||'').localeCompare(String(b.name||'')))
+      .map(c=>`<option value="${esc(c.id)}">${esc(c.name||'Group')}</option>`)
+      .join('');
+  select.value=keep;
+}
+
+if($('#addCoreStudent')){
+  $('#addCoreStudent').addEventListener('click',vfFillCoreStudentGroups);
+}
+
 $('#saveCoreStudent').onclick=async()=>{
 
-  const result=
-    await vfCreateStudentRecord({
-      first:$('#coreStudentFirst').value,
-      last:$('#coreStudentLast').value,
-      parentName:$('#coreParentName').value,
-      parentEmail:$('#coreParentEmail').value,
-      parentPhone:$('#coreParentPhone').value
-    });
-
-  if(result.error){
-    return toast(result.error);
+  const first=String($('#coreStudentFirst').value||'').trim();
+  const last=String($('#coreStudentLast').value||'').trim();
+  if(!first || !last){
+    return toast('Enter the student first and last name.');
   }
 
-  if(result.existing){
+  const row={
+    studentFirst:first,
+    studentLast:last,
+    studentName:`${first} ${last}`,
+    parentName:String($('#coreParentName').value||'').trim(),
+    parentEmail:String($('#coreParentEmail').value||'').trim(),
+    parentPhone:String($('#coreParentPhone').value||'').trim(),
+    status:'Active'
+  };
+
+  const group=classes.find(c=>c.id===$('#coreStudentGroup')?.value);
+  const existingStudent=vfAskSameStudent(row);
+
+  const clearForm=()=>{
+    ['#coreStudentFirst','#coreStudentLast','#coreParentName','#coreParentEmail','#coreParentPhone']
+      .forEach(id=>{ $(id).value=''; });
+    if($('#coreStudentGroup')){ $('#coreStudentGroup').value=''; }
+    hide($('#coreStudentForm'));
+  };
+
+  /* A group chosen: same path as a roster upload -- existing account charged, or a new student made and charged. */
+  if(group){
+    try{
+      await vfAddStudentsToGroup(group,[existingStudent ? {...row,matchStudentId:existingStudent.id} : {...row,forceNew:true}]);
+    }catch(error){
+      console.error(error);
+      return vfShowStickyError('The student could not be added.',error?.message||'Please try again.');
+    }
+    clearForm();
+    await refreshAll();
     return toast(
-      'That student already exists.'
+      existingStudent
+        ? `${existingStudent.studentName} was already in VendorFlow. Added to ${group.name} and charged on their existing account.`
+        : `${row.studentName} added to VendorFlow and to ${group.name}.`
     );
   }
 
-  const newStudentRef=
+  if(existingStudent){
+    clearForm();
+    toast(`${existingStudent.studentName} is already in VendorFlow. Opening their account.`);
+    return openStudentCommandCenter(existingStudent.id);
+  }
+
+  const result=
+    await vfCreateStudentRecord({
+      first,
+      last,
+      parentName:row.parentName,
+      parentEmail:row.parentEmail,
+      parentPhone:row.parentPhone
+    });
+  if(result.error){
+    return toast(result.error);
+  }
+  if(result.existing){
+    clearForm();
+    toast(`${result.existing.studentName} is already in VendorFlow. Opening their account.`);
+    return openStudentCommandCenter(result.existing.id);
+  }
+
+    const newStudentRef=
     result.student;
-
-
-  [
-    '#coreStudentFirst',
-    '#coreStudentLast',
-    '#coreParentName',
-    '#coreParentEmail',
-    '#coreParentPhone'
-  ].forEach(id=>{
-    $(id).value='';
-  });
-
-
-  hide($('#coreStudentForm'));
+  clearForm();
 
   await refreshAll();
 
@@ -34458,15 +34590,13 @@ async function syncRosterToCoreRecords(
      */
     let coreStudent=
       (row.matchStudentId && existingStudents.find(s=>s.id===row.matchStudentId)) ||
-      studentMap.get(normalized);
+      (row.forceNew ? null : studentMap.get(normalized));
 
-    if(!coreStudent){
-      const loose=vfLooseNameKey(row.studentName);
-      const hits=loose
-        ? existingStudents.filter(s=>vfLooseNameKey(s.studentName)===loose)
-        : [];
-      if(hits.length===1){
-        coreStudent=hits[0];
+    /* The same rule as everywhere else: a clear match is the same student. */
+    if(!coreStudent && !row.forceNew){
+      const match=vfMatchRosterStudent(row,existingStudents);
+      if(match.result==='returning'){
+        coreStudent=existingStudents.find(s=>s.id===match.matchId)||null;
       }
     }
 
