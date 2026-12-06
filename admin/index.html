@@ -160,6 +160,18 @@
     padding:2px 7px;font-size:11.5px;font-weight:600;cursor:pointer;margin:2px 4px 0 0;
   }
   .charter-suggest-btn:hover{background:var(--line)}
+  .fb-item{background:var(--white);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:12px}
+  .fb-item.is-done{opacity:.65}
+  .fb-head{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start}
+  .fb-meta{font-size:13px;color:var(--muted)}
+  .fb-meta strong{color:var(--ink)}
+  .fb-text{white-space:pre-wrap;margin:10px 0 8px;font-size:15px}
+  .fb-shots{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}
+  .fb-shots a{display:block;border:1px solid var(--line);border-radius:8px;overflow:hidden;width:140px;height:96px;background:var(--gray-bg)}
+  .fb-shots img{width:100%;height:100%;object-fit:cover;display:block}
+  .fb-actions{display:flex;gap:8px;flex-wrap:wrap}
+  .fb-tag{display:inline-block;font-size:11px;font-weight:700;border-radius:999px;padding:2px 8px;margin-left:6px;background:var(--amber-bg);color:var(--amber)}
+  .fb-tag.done{background:var(--green-bg);color:var(--green)}
 </style>
 </head>
 <body>
@@ -228,6 +240,28 @@
   </div>
 
   <div id="betaCodesError" class="error-box hidden" style="margin-top:16px"></div>
+
+  <div class="section-gap">
+    <div class="top-actions">
+      <div>
+        <h1 class="page-title">Beta feedback</h1>
+        <p class="page-sub">Everything sent with the Beta Feedback button, newest first. Copy one (or all new) and paste it into a chat.</p>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <select id="feedbackFilter">
+          <option value="new">New</option>
+          <option value="done">Done</option>
+          <option value="all">All</option>
+        </select>
+        <button type="button" class="btn-secondary" id="feedbackCopyAll">Copy all shown</button>
+        <button type="button" class="btn-secondary" id="feedbackRefresh">Refresh</button>
+      </div>
+    </div>
+    <div id="feedbackList"></div>
+    <div id="feedbackEmpty" class="empty-state hidden">No feedback here.</div>
+    <div id="feedbackLoading" class="loading-state hidden">Loading feedback&hellip;</div>
+    <div id="feedbackError" class="error-box hidden" style="margin-top:16px"></div>
+  </div>
 
   <div class="section-gap">
     <div class="top-actions">
@@ -1109,6 +1143,150 @@ $('#generateCodeBtn').addEventListener('click', async () => {
   }
 });
 
+/* ---------------- Beta feedback ---------------- */
+let allFeedback = [];
+const feedbackImageUrls = new Map();
+
+function feedbackDate(value) {
+  const d = new Date(value || '');
+  return isNaN(d) ? '' : d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+function feedbackAsText(item) {
+  const who = [item.name, item.email, item.phone].filter(Boolean).join(', ') || 'Someone';
+  const lines = [
+    `Beta feedback - ${feedbackDate(item.createdAt)}`,
+    `From: ${who}${item.business ? ` (${item.business})` : ''}${item.accountEmail && item.accountEmail !== item.email ? ` - account ${item.accountEmail}` : ''}`,
+    item.page ? `Page: ${item.page}` : '',
+    '',
+    String(item.feedback || ''),
+    (item.screenshotKeys || []).length ? `\n[${item.screenshotKeys.length} screenshot(s) in the admin panel]` : ''
+  ];
+  return lines.filter((line, index) => line !== '' || index === 3).join('\n').trim();
+}
+
+async function copyText(text, button) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const area = document.createElement('textarea');
+    area.value = text;
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
+  }
+  if (button) {
+    const label = button.textContent;
+    button.textContent = 'Copied ✓';
+    setTimeout(() => { button.textContent = label; }, 1400);
+  }
+}
+
+async function feedbackImage(key) {
+  if (feedbackImageUrls.has(key)) return feedbackImageUrls.get(key);
+  const token = await auth.currentUser.getIdToken();
+  const res = await fetch(`${VENDORFLOW_API}/admin/beta-feedback/file?key=${encodeURIComponent(key)}`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (!res.ok) throw new Error('Could not load screenshot.');
+  const url = URL.createObjectURL(await res.blob());
+  feedbackImageUrls.set(key, url);
+  return url;
+}
+
+function shownFeedback() {
+  const filter = $('#feedbackFilter').value;
+  return allFeedback.filter((item) => filter === 'all' || (item.status || 'new') === filter);
+}
+
+function renderFeedback() {
+  const list = $('#feedbackList');
+  const items = shownFeedback();
+  $('#feedbackEmpty').classList.toggle('hidden', items.length > 0);
+  list.innerHTML = items.map((item) => {
+    const done = item.status === 'done';
+    return `
+      <div class="fb-item ${done ? 'is-done' : ''}" data-fb="${escapeHtml(item.id)}">
+        <div class="fb-head">
+          <div class="fb-meta">
+            <strong>${escapeHtml(item.name || 'No name given')}</strong>
+            ${item.business ? ` · ${escapeHtml(item.business)}` : ''}
+            <span class="fb-tag ${done ? 'done' : ''}">${done ? 'Done' : 'New'}</span><br>
+            ${escapeHtml([item.email, item.phone].filter(Boolean).join(' · ') || item.accountEmail || '')}
+            ${item.page ? ` · on ${escapeHtml(item.page)}` : ''} · ${escapeHtml(feedbackDate(item.createdAt))}
+          </div>
+          <div class="fb-actions">
+            <button type="button" class="btn-secondary" data-fb-copy>Copy</button>
+            <button type="button" class="btn-secondary" data-fb-status="${done ? 'new' : 'done'}">${done ? 'Mark as new' : 'Mark done'}</button>
+          </div>
+        </div>
+        <div class="fb-text">${escapeHtml(item.feedback || '')}</div>
+        ${(item.screenshotKeys || []).length ? `<div class="fb-shots">${item.screenshotKeys.map((key) => `<a href="#" target="_blank" data-fb-shot="${escapeHtml(key)}" title="Open screenshot"><img alt="Screenshot"></a>`).join('')}</div>` : ''}
+      </div>`;
+  }).join('');
+
+  list.querySelectorAll('[data-fb]').forEach((card) => {
+    const item = allFeedback.find((entry) => entry.id === card.dataset.fb);
+    card.querySelector('[data-fb-copy]').onclick = (event) => copyText(feedbackAsText(item), event.currentTarget);
+    card.querySelector('[data-fb-status]').onclick = async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        const token = await auth.currentUser.getIdToken();
+        const res = await fetch(`${VENDORFLOW_API}/admin/beta-feedback/status`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: item.id, status: button.dataset.fbStatus })
+        });
+        if (!res.ok) throw new Error('Could not update.');
+        item.status = button.dataset.fbStatus;
+        renderFeedback();
+      } catch (error) {
+        button.disabled = false;
+        alert(error.message || 'Could not update.');
+      }
+    };
+    card.querySelectorAll('[data-fb-shot]').forEach(async (link) => {
+      try {
+        const url = await feedbackImage(link.dataset.fbShot);
+        link.href = url;
+        link.querySelector('img').src = url;
+      } catch {
+        link.title = 'Screenshot could not be loaded';
+      }
+    });
+  });
+}
+
+async function loadFeedback() {
+  $('#feedbackLoading').classList.remove('hidden');
+  $('#feedbackError').classList.add('hidden');
+  try {
+    const token = await auth.currentUser.getIdToken();
+    const res = await fetch(`${VENDORFLOW_API}/admin/beta-feedback`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Could not load feedback.');
+    allFeedback = data.items || [];
+    renderFeedback();
+  } catch (error) {
+    $('#feedbackError').textContent = error.message || 'Could not load feedback.';
+    $('#feedbackError').classList.remove('hidden');
+  } finally {
+    $('#feedbackLoading').classList.add('hidden');
+  }
+}
+
+$('#feedbackFilter').addEventListener('change', renderFeedback);
+$('#feedbackRefresh').addEventListener('click', loadFeedback);
+$('#feedbackCopyAll').addEventListener('click', (event) => {
+  const items = shownFeedback();
+  if (!items.length) return;
+  copyText(items.map(feedbackAsText).join('\n\n----------\n\n'), event.currentTarget);
+});
+
 $('#searchBox').addEventListener('input', renderVendors);
 $('#statusFilter').addEventListener('change', renderVendors);
 $('#activityFilter').addEventListener('change', renderVendors);
@@ -1383,6 +1561,7 @@ onAuthStateChanged(auth, async (user) => {
     renderVendors();
     loadBetaCodes();
     loadCharterDirectory();
+    loadFeedback();
 
   } catch (error) {
     showOnly(dashboardBox);

@@ -66678,6 +66678,13 @@ if($('#submitBetaFeedback')){
               phone:$('#betaFeedbackPhone')?.value.trim()||'',
               email:$('#betaFeedbackEmail')?.value.trim()||'',
               feedback,
+              /* Context for the admin page's feedback list. */
+              page:
+                (user ? String(document.querySelector('#title')?.textContent||'').trim() : 'Sign-in screen'),
+              business:
+                String(profile?.businessName||''),
+              accountEmail:
+                String(user?.email||''),
               screenshots:
                 vfBetaFeedbackScreenshots.map(
                   shot=>({filename:shot.filename,content:shot.content})
