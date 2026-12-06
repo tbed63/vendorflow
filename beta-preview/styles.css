@@ -5140,6 +5140,45 @@ button.vf-certificate-problem:focus-visible{
   opacity:.9;
 }
 
+/* Signed in, the button is in the sidebar, where it can't cover pop-up messages. */
+#app.shell:not(.hidden) ~ .vf-beta-feedback-button{
+  display:none;
+}
+
+.vf-sidebar-beta-feedback{
+  background:#f2b84b;
+  color:#172337;
+  border:0;
+  border-radius:999px;
+  padding:8px 14px;
+  font-weight:800;
+  font-size:12px;
+  cursor:pointer;
+  justify-self:start;
+  box-shadow:0 2px 8px rgba(0,0,0,.18);
+}
+
+.vf-sidebar-beta-feedback:hover{
+  filter:brightness(1.05);
+}
+
+.vf-inbox-reading::before{
+  content:"";
+  display:inline-block;
+  width:7px;
+  height:7px;
+  margin-right:6px;
+  border-radius:50%;
+  background:currentColor;
+  vertical-align:middle;
+  animation:vfInboxPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes vfInboxPulse{
+  0%,100%{opacity:.25}
+  50%{opacity:1}
+}
+
 #vfBetaFeedbackOverlay{
   z-index:245000;
 }

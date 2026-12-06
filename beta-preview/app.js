@@ -51555,6 +51555,24 @@ function inboundInboxLabel(value){
 }
 
 
+/*
+ * An email VendorFlow started but has no result for yet. While it is
+ * new, it is still being read (shown, so nobody thinks it was lost).
+ * After an hour it never finished -- the backend retries for about
+ * 45 minutes -- and the vendor is told to forward it again.
+ */
+const VF_INBOX_UNFINISHED_MS=60*60*1000;
+
+function vfInboxReadingState(message){
+  if(String(message?.outcome||'').trim()) return '';
+  if(String(message?.status||'Classified').trim()!=='Classified') return '';
+  const age=Date.now()-new Date(message?.receivedAt||'').getTime();
+  if(!Number.isFinite(age)) return '';
+  return age<VF_INBOX_UNFINISHED_MS ? 'reading' : 'unfinished';
+}
+
+let vfInboxReadingTimer=null;
+
 function inboundInboxDate(value){
 
   const date=
@@ -51604,8 +51622,25 @@ function renderInboundInbox(){
   const attentionCount=
     inboundInboxMessages.filter(
       message=>
-        message.needsAttention
+        message.needsAttention ||
+        vfInboxReadingState(message)==='unfinished'
     ).length;
+
+  const readingCount=
+    inboundInboxShowArchived
+      ? 0
+      : inboundInboxMessages.filter(
+          message=>vfInboxReadingState(message)==='reading'
+        ).length;
+
+  clearTimeout(vfInboxReadingTimer);
+  if(readingCount){
+    vfInboxReadingTimer=setTimeout(()=>{
+      if($('#inboxView')?.classList.contains('active')){
+        loadInboundInbox();
+      }
+    },30000);
+  }
 
 
   if(badge && !inboundInboxShowArchived){
@@ -51636,7 +51671,11 @@ function renderInboundInbox(){
                   attentionCount===1
                     ? 's'
                     : ''
-                } attention.`
+                } attention.${
+                  readingCount
+                    ? ` VendorFlow is still reading ${readingCount===1 ? '1 email' : `${readingCount} emails`} -- this updates on its own.`
+                    : ''
+                }`
           )
         : '';
   }
@@ -51682,8 +51721,11 @@ function renderInboundInbox(){
             message.confidence
           );
 
+        const readingState=
+          vfInboxReadingState(message);
+
         const attentionClass=
-          message.needsAttention
+          message.needsAttention || readingState==='unfinished'
             ? ' needs-attention'
             : '';
 
@@ -51739,9 +51781,13 @@ function renderInboundInbox(){
 
         addDetail(
           'Outcome',
-          inboundInboxLabel(
-            message.outcome
-          )
+          readingState==='reading'
+            ? 'VendorFlow is still reading this email.'
+            : readingState==='unfinished'
+              ? 'VendorFlow started reading this email but never finished. Forward it to your VendorFlow address again, or enter it by hand.'
+              : inboundInboxLabel(
+                  message.outcome
+                )
         );
 
         addDetail(
@@ -52008,6 +52054,10 @@ function renderInboundInbox(){
                       )}
                     </button>
                   `
+                  : readingState==='reading'
+                    ? '<span class="vf-inbox-tag vf-inbox-status vf-inbox-reading">Still reading&hellip;</span>'
+                  : readingState==='unfinished'
+                    ? '<span class="vf-inbox-tag attention">Didn\u2019t finish &mdash; forward it again</span>'
                   : `
                     <span class="vf-inbox-tag vf-inbox-status">
                       ${inboundInboxEscape(
@@ -52019,7 +52069,7 @@ function renderInboundInbox(){
               }
 
               ${
-                message.needsAttention
+                message.needsAttention && readingState!=='unfinished'
                   ? '<span class="vf-inbox-tag attention">Needs attention</span>'
                   : ''
               }
@@ -66580,6 +66630,10 @@ function vfOpenBetaFeedback(){
 
 function vfCloseBetaFeedback(){
   hide($('#vfBetaFeedbackOverlay'));
+}
+
+if($('#vfSidebarBetaFeedback')){
+  $('#vfSidebarBetaFeedback').onclick=vfOpenBetaFeedback;
 }
 
 if($('#vfBetaFeedbackButton')){
