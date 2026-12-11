@@ -46864,11 +46864,11 @@ function vfUpdateCheckingBanner(checking,count){
     list.insertAdjacentElement('beforebegin',banner);
   }
   banner.innerHTML=
-    '<span class="vf-spinner" aria-hidden="true"></span>'+
-    (count
-      ? 'Checking for more new tasks… what is below is ready to use.'
-      : 'Hold on, checking for any new tasks…');
-  banner.classList.toggle('hidden',!(checking && count));
+    '<span class="vf-spinner" aria-hidden="true"></span>Checking for new tasks…';
+  banner.title=
+    'VendorFlow is checking for anything new. What is below is ready to use.';
+  /* Faded, not removed: it floats over the header, so the list below never jumps. */
+  banner.classList.toggle('vf-idle',!(checking && count));
 }
 
 /*
@@ -46897,6 +46897,7 @@ function vfStartLiveNotifications(){
           vfKnownStoredReviewIds=ids;
           reviews=vfWithDerivedReviews(stored);
           renderReviews();
+          vfDropInboxEmailsWithHandledNotifications(stored);
           if(arrived.length && vfNotificationsLoaded){
             const first=arrived[0];
             toast(
@@ -51573,6 +51574,112 @@ function vfInboxReadingState(message){
 
 let vfInboxReadingTimer=null;
 
+/*
+ * What an inbox email's status means, in the vendor's words. Every
+ * email lands in one of five groups:
+ *   waiting  -- a notification is waiting for you
+ *   done     -- finished; nothing left to do
+ *   skipped  -- deliberately not processed (a repeat, or read again)
+ *   working  -- VendorFlow is still on it
+ *   problem  -- could not be processed; you need to act
+ */
+const VF_INBOX_GROUPS={
+  waiting:{title:'Waiting for you',text:'VendorFlow made a notification from this email. Approve or decline it in Notifications -- the email moves to Archived on its own once you do.'},
+  done:{title:'Done',text:'Finished. Nothing left to do. Archive it whenever you like.'},
+  skipped:{title:'Skipped',text:'Not processed on purpose, so nothing was added twice -- usually the same email sent again, or an email VendorFlow read a second time. Nothing to do.'},
+  working:{title:'Working on it',text:'VendorFlow is still reading this, or is waiting to try again on its own. Nothing to do.'},
+  problem:{title:'Needs you',text:'VendorFlow could not process this. The card says why and what to do -- usually forward it again.'}
+};
+
+function vfInboxStatusInfo(message){
+
+  const reading=vfInboxReadingState(message);
+  const status=String(message?.status||'').trim();
+  const outcome=String(message?.outcome||'').trim();
+
+  if(reading==='reading'){
+    return {group:'working',label:'Still reading\u2026',meaning:'VendorFlow is reading this email right now. This page updates on its own.'};
+  }
+  if(reading==='unfinished'){
+    return {group:'problem',label:'Didn\u2019t finish \u2014 forward it again',meaning:'VendorFlow started reading this email but never finished. Forward it to your VendorFlow address again, or enter it by hand.'};
+  }
+
+  const done=(label,meaning)=>({group:'done',label,meaning});
+
+  switch(status){
+    case 'Needs Your Approval':
+    case 'Needs Review':
+    case 'Needs Decision':
+      return {group:'waiting',label:'Waiting for you',meaning:'A notification from this email is waiting in Notifications. Once you approve or decline it there, this email moves to Archived on its own.'};
+    case 'Possible Duplicate':
+      return {group:'waiting',label:'Possible duplicate \u2014 waiting for you',meaning:'This looks like something you already have. Compare the two in Notifications and keep or reject it.'};
+    case 'Payment Recorded':
+      return done('Done \u2014 payment recorded','The payment was added to the student\u2019s account.');
+    case 'Income Recorded':
+      return done('Done \u2014 income recorded','Recorded under Income/Expenses.');
+    case 'Invoiced - Ready to Send':
+    case 'Ready to Send':
+    case 'Scheduled':
+    case 'Sent':
+      return done('Done \u2014 invoice made','VendorFlow made the invoice this email asked for.');
+    case 'To-do Created':
+      return done('Done \u2014 to-do made','Added to your To-do List.');
+    case 'Student Change Completed':
+      return done('Done \u2014 student updated','The student change in this email was made.');
+    case 'Reviewed':
+    case 'Dismissed':
+    case 'Done':
+      return done('Done','You handled the notification this email made.');
+    case 'Held':
+      return {group:'working',label:'Will retry on its own',meaning:'VendorFlow couldn\u2019t check who sent this yet, so it kept the email and keeps trying by itself. Nothing to do.'};
+    case 'Ignored':
+      if(outcome==='duplicate'){
+        return {group:'skipped',label:'Skipped \u2014 already received',meaning:'This is the same email VendorFlow already has, so nothing was added twice.'};
+      }
+      if(outcome==='retried' || outcome==='held-retried'){
+        return {group:'skipped',label:'Skipped \u2014 read again',meaning:'VendorFlow read this email a second time. The newer entry has the result.'};
+      }
+      return {group:'skipped',label:'Skipped \u2014 you chose to ignore it',meaning:'You chose to ignore this email.'};
+    case 'Rejected':
+      return {group:'problem',label:'Not accepted \u2014 unknown sender',meaning:'This came from an email address that isn\u2019t yours, so VendorFlow didn\u2019t act on it. Forward it from the email address you use for VendorFlow.'};
+    case 'Failed':
+      return {group:'problem',label:'Couldn\u2019t process',meaning:String(message?.detail||'').trim() || 'VendorFlow could not process this email. Forward it again, or enter it by hand.'};
+  }
+
+  if(message?.reviewId){
+    return {group:'waiting',label:'Waiting for you',meaning:'A notification from this email is waiting in Notifications.'};
+  }
+
+  return message?.needsAttention
+    ? {group:'problem',label:status||'Needs a look',meaning:String(message?.detail||'').trim()||'Open the details below.'}
+    : {group:'done',label:status ? `Done \u2014 ${status.toLowerCase()}` : 'Done',meaning:String(message?.detail||'').trim()||'Nothing left to do.'};
+}
+
+/* Emails moved to Archived on the last load because their notification was handled. */
+let vfInboxAutoArchivedCount=0;
+
+/*
+ * The same rule as the inbox load, applied the moment a notification
+ * disappears, so the Email Inbox badge drops right away instead of
+ * on the next inbox load.
+ */
+function vfDropInboxEmailsWithHandledNotifications(storedReviews){
+  if(inboundInboxShowArchived || !inboundInboxMessages.length){
+    return;
+  }
+  const open=new Set((storedReviews||[]).map(review=>String(review.id||'')));
+  const before=inboundInboxMessages.length;
+  inboundInboxMessages=
+    inboundInboxMessages.filter(message=>
+      !message.reviewId ||
+      message.wasAutoArchived ||
+      open.has(String(message.reviewId))
+    );
+  if(inboundInboxMessages.length!==before){
+    renderInboundInbox();
+  }
+}
+
 function inboundInboxDate(value){
 
   const date=
@@ -51619,12 +51726,27 @@ function renderInboundInbox(){
     );
 
 
+  const groupCounts={waiting:0,done:0,skipped:0,working:0,problem:0};
+  inboundInboxMessages.forEach(message=>{
+    groupCounts[vfInboxStatusInfo(message).group]++;
+  });
+
   const attentionCount=
-    inboundInboxMessages.filter(
-      message=>
-        message.needsAttention ||
-        vfInboxReadingState(message)==='unfinished'
-    ).length;
+    groupCounts.waiting+groupCounts.problem;
+
+  const finishedIds=
+    inboundInboxShowArchived
+      ? []
+      : inboundInboxMessages
+          .filter(message=>['done','skipped'].includes(vfInboxStatusInfo(message).group))
+          .map(message=>message.id);
+
+  const finishedButton=$('#archiveFinishedInboxEmails');
+  if(finishedButton){
+    finishedButton.classList.toggle('hidden',!finishedIds.length);
+    finishedButton.textContent=`Archive all finished (${finishedIds.length})`;
+    finishedButton.dataset.ids=JSON.stringify(finishedIds);
+  }
 
   const readingCount=
     inboundInboxShowArchived
@@ -51663,19 +51785,19 @@ function renderInboundInbox(){
                     ? ''
                     : 's'
                 }.`
-              : `${inboundInboxMessages.length} received email${
-                  inboundInboxMessages.length===1
-                    ? ''
-                    : 's'
-                }. ${attentionCount} need${
-                  attentionCount===1
-                    ? 's'
+              : [
+                  `${inboundInboxMessages.length} email${inboundInboxMessages.length===1 ? '' : 's'}:`,
+                  [
+                    groupCounts.waiting ? `${groupCounts.waiting} waiting for you` : '',
+                    groupCounts.problem ? `${groupCounts.problem} need${groupCounts.problem===1 ? 's' : ''} you` : '',
+                    groupCounts.working ? `${groupCounts.working} still being worked on` : '',
+                    (groupCounts.done+groupCounts.skipped) ? `${groupCounts.done+groupCounts.skipped} finished` : ''
+                  ].filter(Boolean).join(', ')+'.',
+                  readingCount ? 'This page updates on its own while VendorFlow reads.' : '',
+                  vfInboxAutoArchivedCount
+                    ? `${vfInboxAutoArchivedCount} email${vfInboxAutoArchivedCount===1 ? '' : 's'} moved to Archived because you already handled ${vfInboxAutoArchivedCount===1 ? 'its notification' : 'their notifications'}.`
                     : ''
-                } attention.${
-                  readingCount
-                    ? ` VendorFlow is still reading ${readingCount===1 ? '1 email' : `${readingCount} emails`} -- this updates on its own.`
-                    : ''
-                }`
+                ].filter(Boolean).join(' ')
           )
         : '';
   }
@@ -51724,8 +51846,11 @@ function renderInboundInbox(){
         const readingState=
           vfInboxReadingState(message);
 
+        const statusInfo=
+          vfInboxStatusInfo(message);
+
         const attentionClass=
-          message.needsAttention || readingState==='unfinished'
+          ['waiting','problem'].includes(statusInfo.group)
             ? ' needs-attention'
             : '';
 
@@ -51780,14 +51905,8 @@ function renderInboundInbox(){
 
 
         addDetail(
-          'Outcome',
-          readingState==='reading'
-            ? 'VendorFlow is still reading this email.'
-            : readingState==='unfinished'
-              ? 'VendorFlow started reading this email but never finished. Forward it to your VendorFlow address again, or enter it by hand.'
-              : inboundInboxLabel(
-                  message.outcome
-                )
+          'What this means',
+          statusInfo.meaning
         );
 
         addDetail(
@@ -51923,14 +52042,14 @@ function renderInboundInbox(){
         }
 
 
-        if(message.reviewId){
+        if(message.reviewId && statusInfo.group==='waiting'){
 
           actionButtons.push(`
             <button
               type="button"
               class="primary"
               data-inbox-view="review">
-              Open Needs Review
+              Open in Notifications
             </button>
           `);
         }
@@ -52041,37 +52160,23 @@ function renderInboundInbox(){
               </span>
 
               ${
-                message.reviewId
+                message.reviewId && statusInfo.group==='waiting'
                   ? `
                     <button
                       type="button"
-                      class="vf-inbox-tag vf-inbox-status vf-inbox-tag-button"
+                      class="vf-inbox-tag vf-inbox-state-waiting vf-inbox-tag-button"
                       data-inbox-view="review"
-                      title="Open this item in Needs Review">
-                      ${inboundInboxEscape(
-                        message.status ||
-                        'Needs Review'
-                      )}
+                      title="${inboundInboxEscape(statusInfo.meaning)}">
+                      ${inboundInboxEscape(statusInfo.label)} &rarr;
                     </button>
                   `
-                  : readingState==='reading'
-                    ? '<span class="vf-inbox-tag vf-inbox-status vf-inbox-reading">Still reading&hellip;</span>'
-                  : readingState==='unfinished'
-                    ? '<span class="vf-inbox-tag attention">Didn\u2019t finish &mdash; forward it again</span>'
                   : `
-                    <span class="vf-inbox-tag vf-inbox-status">
-                      ${inboundInboxEscape(
-                        message.status ||
-                        'Classified'
-                      )}
+                    <span
+                      class="vf-inbox-tag vf-inbox-state-${statusInfo.group}${readingState==='reading' ? ' vf-inbox-reading' : ''}"
+                      title="${inboundInboxEscape(statusInfo.meaning)}">
+                      ${inboundInboxEscape(statusInfo.label)}
                     </span>
                   `
-              }
-
-              ${
-                message.needsAttention && readingState!=='unfinished'
-                  ? '<span class="vf-inbox-tag attention">Needs attention</span>'
-                  : ''
               }
             </div>
 
@@ -52449,6 +52554,11 @@ async function loadInboundInbox(){
         ? data.messages
         : [];
 
+    vfInboxAutoArchivedCount=
+      inboundInboxShowArchived
+        ? 0
+        : Number(data.autoArchived||0);
+
 
     renderInboundInbox();
 
@@ -52695,6 +52805,18 @@ if($('#archiveSelectedInboxEmails')){
         [...inboundInboxSelectedIds],
         !inboundInboxShowArchived
       );
+}
+
+if($('#archiveFinishedInboxEmails')){
+
+  $('#archiveFinishedInboxEmails').onclick=
+    ()=>{
+      let ids=[];
+      try{
+        ids=JSON.parse($('#archiveFinishedInboxEmails').dataset.ids||'[]');
+      }catch{}
+      archiveInboundEmails(ids,true);
+    };
 }
 
 if($('#toggleArchivedInbox')){

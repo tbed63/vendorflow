@@ -11904,7 +11904,11 @@ table,
 @media (max-width:520px){.vf-split-row{grid-template-columns:1fr 100px 36px}}
 
 /* Notifications: "checking for new tasks" instead of a blank wait */
-.vf-review-checking{display:flex;align-items:center;gap:10px;margin:0 0 12px;padding:10px 14px;border-radius:12px;background:#eef3ff;color:#1a346f;font-weight:600}
+/* Floats over the Notifications header, so the list never moves when it comes and goes. */
+#reviewView>.card{position:relative}
+.vf-review-checking{position:absolute;top:22px;right:22px;display:flex;align-items:center;gap:8px;margin:0;padding:6px 12px;border-radius:999px;background:#eef3ff;color:#1a346f;font-weight:600;font-size:13px;transition:opacity .25s;z-index:1}
+.vf-review-checking.vf-idle{opacity:0;pointer-events:none}
+.vf-review-checking .vf-spinner{width:13px;height:13px}
 .vf-checking-empty{display:flex;align-items:center;gap:10px;justify-content:center}
 .vf-spinner{width:16px;height:16px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;display:inline-block;animation:vf-spin .8s linear infinite;flex:0 0 auto}
 @keyframes vf-spin{to{transform:rotate(360deg)}}
@@ -12066,3 +12070,18 @@ table,
 .vf-roster-toolbar .linkbtn,.vf-roster-row-actions .linkbtn,.vf-roster-add .linkbtn{width:auto;display:inline-block;margin-top:0;padding:4px 6px}
 .vf-core-student-group{margin:10px 0}
 .vf-core-student-group small{display:block;margin-top:2px}
+
+
+/* Email Inbox: one colour per kind of status */
+.vf-inbox-state-waiting{background:#e6eef9;color:#173d77}
+.vf-inbox-state-done{background:#e5f4ea;color:#1d6b3a}
+.vf-inbox-state-skipped{background:#eef0f3;color:#5b6573}
+.vf-inbox-state-working{background:#eef3ff;color:#1a346f}
+.vf-inbox-state-problem{background:#fff0db;color:#9a4d00}
+.vf-inbox-legend{margin:10px 0 12px;font-size:14px}
+.vf-inbox-legend summary{cursor:pointer;font-weight:700;color:#173d77}
+.vf-inbox-legend ul{list-style:none;padding:0;margin:10px 0;display:grid;gap:8px}
+.vf-inbox-legend li .vf-inbox-tag{margin-right:8px;white-space:nowrap}
+#archiveFinishedInboxEmails{margin-left:8px}
+
+@media(max-width:600px){.vf-review-checking{font-size:0;gap:0;padding:7px}}
