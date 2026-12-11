@@ -8,9 +8,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=Public+Sans:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="styles.css?v=reading-20261206-01">
+<link rel="stylesheet" href="styles.css?v=inbox-20261211-01">
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
-  <link rel="modulepreload" href="app.js?v=reading-20261206-01">
+  <link rel="modulepreload" href="app.js?v=inbox-20261211-01">
 </head>
 <body>
 <div id="vfPreviewBanner" style="position:fixed;left:50%;top:8px;transform:translateX(-50%);z-index:200000;background:#f2b84b;color:#172337;border-radius:999px;padding:6px 14px;font:800 12px/1.2 Arial,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.2);">BETA</div>
@@ -3527,18 +3527,30 @@ Thank you,
           <div>
             <div class="eyebrow">VendorFlow email intake</div>
             <h2>Email Inbox</h2>
-            <p>See the emails VendorFlow received and how each one was classified.</p>
+            <p>Every email you forward to VendorFlow, and what happened to it.</p>
           </div>
           <button id="refreshInboundInbox" type="button">Refresh Inbox</button>
           <button id="toggleArchivedInbox" type="button">View Archived</button>
         </div>
         <div id="inboundInboxStatus" class="muted"></div>
+        <details class="vf-inbox-legend">
+          <summary>What do the labels mean?</summary>
+          <ul>
+            <li><span class="vf-inbox-tag vf-inbox-state-waiting">Waiting for you</span> VendorFlow made a notification from the email. Approve or decline it in Notifications. Once you do, the email moves to Archived by itself.</li>
+            <li><span class="vf-inbox-tag vf-inbox-state-done">Done</span> Finished &mdash; for example &ldquo;Done &mdash; payment recorded.&rdquo; Nothing left to do.</li>
+            <li><span class="vf-inbox-tag vf-inbox-state-skipped">Skipped</span> Not processed on purpose so nothing is added twice &mdash; usually the same email sent again, or one VendorFlow read a second time. Nothing to do.</li>
+            <li><span class="vf-inbox-tag vf-inbox-state-working">Working on it</span> VendorFlow is still reading it, or will retry on its own. Nothing to do.</li>
+            <li><span class="vf-inbox-tag vf-inbox-state-problem">Needs you</span> VendorFlow couldn&rsquo;t process it. Open the email to see why &mdash; usually you just forward it again.</li>
+          </ul>
+          <p class="muted">Done and Skipped emails can be cleared in one click with <strong>Archive all finished</strong>. Archived emails are never deleted &mdash; see them with View Archived.</p>
+        </details>
         <div class="vf-inbox-select-all-row">
           <label style="display:flex;align-items:center;gap:7px;">
             <input type="checkbox" id="inboundInboxSelectAll">
             <span>Select all</span>
           </label>
           <button id="archiveSelectedInboxEmails" type="button" disabled>Archive Selected</button>
+          <button id="archiveFinishedInboxEmails" type="button" class="hidden">Archive all finished</button>
         </div>
         <div id="inboundInboxList"></div>
       </div>
@@ -4219,5 +4231,5 @@ Thank you,
 </div>
 
 
-<script type="module" src="app.js?v=reading-20261206-01"></script>
+<script type="module" src="app.js?v=inbox-20261211-01"></script>
 </body></html>
