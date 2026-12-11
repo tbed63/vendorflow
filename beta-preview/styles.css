@@ -12085,3 +12085,27 @@ table,
 #archiveFinishedInboxEmails{margin-left:8px}
 
 @media(max-width:600px){.vf-review-checking{font-size:0;gap:0;padding:7px}}
+
+
+/* Payments search and proof */
+#paymentSearch{margin:6px 0 4px}
+#paymentSearchCount{font-size:13px;margin-bottom:6px}
+.vf-payment-email-tag{background:#e6eef9;color:#173d77;border-radius:999px;padding:1px 7px;font-size:11px;font-weight:700}
+.vf-payment-source-email{margin-top:14px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#f8fafc;display:grid;gap:4px}
+.vf-payment-source-email summary{cursor:pointer;font-weight:700;color:#173d77;margin-top:6px}
+.vf-payment-source-body{white-space:pre-wrap;font-family:inherit;font-size:13px;line-height:1.45;max-height:320px;overflow:auto;background:#fff;border:1px solid var(--line);border-radius:8px;padding:10px;margin:8px 0 0}
+
+/* Email Inbox search */
+.vf-inbox-search-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0 4px}
+.vf-inbox-search-row #inboundInboxSearch{flex:1 1 260px;margin:0}
+.vf-inbox-search-row #inboundInboxFilter{flex:0 0 auto;width:auto;margin:0}
+.vf-inbox-include-archived{display:flex;align-items:center;gap:6px;font-size:14px;white-space:nowrap}
+#inboundInboxSearchNote{font-size:13px;margin-bottom:4px}
+.vf-inline-link{width:auto;padding:0 4px;color:#173d77;text-decoration:underline}
+
+/* Request on Venmo */
+.vf-cc-venmo{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}
+.vf-cc-venmo:empty{display:none}
+.vf-venmo-request{display:inline-block;background:#008cff;color:#fff;font-weight:800;border-radius:999px;padding:9px 16px;text-decoration:none}
+.vf-venmo-request:hover{filter:brightness(1.07)}
+.vf-cc-venmo small{max-width:520px}

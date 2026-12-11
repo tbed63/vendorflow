@@ -8,9 +8,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=Public+Sans:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="styles.css?v=inbox-20261211-01">
+<link rel="stylesheet" href="styles.css?v=search-20261211-01">
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
-  <link rel="modulepreload" href="app.js?v=inbox-20261211-01">
+  <link rel="modulepreload" href="app.js?v=search-20261211-01">
 </head>
 <body>
 <div id="vfPreviewBanner" style="position:fixed;left:50%;top:8px;transform:translateX(-50%);z-index:200000;background:#f2b84b;color:#172337;border-radius:999px;padding:6px 14px;font:800 12px/1.2 Arial,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.2);">BETA</div>
@@ -1135,6 +1135,8 @@ Thank you,
 
     </div>
 
+    <div id="ccVenmoRequest" class="vf-cc-venmo"></div>
+
     <div id="ccLateFees"></div>
 
   </div>
@@ -1270,6 +1272,7 @@ Thank you,
         <input id="ccParentName" class="input" placeholder="Parent / guardian">
         <input id="ccParentEmail" class="input" type="email" placeholder="Parent email">
         <input id="ccParentPhone" class="input" placeholder="Parent phone">
+        <input id="ccParentVenmo" class="input" placeholder="Parent's Venmo username (optional)">
         <input id="ccStudentAddress" class="input" placeholder="Address">
         <input id="ccAlsoKnownAs" class="input" placeholder="Also goes by (comma separated)">
       </div>
@@ -1898,6 +1901,8 @@ Thank you,
 
 <div class="vf-payments-charges-section">
   <div class="eyebrow">Payments</div>
+  <input id="paymentSearch" class="input" type="search" placeholder="Search payer, student, Venmo transaction ID, memo or amount">
+  <div id="paymentSearchCount" class="muted"></div>
   <div id="paymentList"></div>
 </div>
 
@@ -3544,6 +3549,19 @@ Thank you,
           </ul>
           <p class="muted">Done and Skipped emails can be cleared in one click with <strong>Archive all finished</strong>. Archived emails are never deleted &mdash; see them with View Archived.</p>
         </details>
+        <div class="vf-inbox-search-row">
+          <input id="inboundInboxSearch" class="input" type="search" placeholder="Search subject, sender, payer, student or anything in the email">
+          <select id="inboundInboxFilter" class="input" aria-label="Show">
+            <option value="all">All labels</option>
+            <option value="waiting">Waiting for you</option>
+            <option value="problem">Needs you</option>
+            <option value="working">Working on it (Held, still reading)</option>
+            <option value="done">Done</option>
+            <option value="skipped">Skipped (Ignored)</option>
+          </select>
+          <label class="vf-inbox-include-archived"><input type="checkbox" id="inboundInboxIncludeArchived"> Include archived</label>
+        </div>
+        <div id="inboundInboxSearchNote" class="muted"></div>
         <div class="vf-inbox-select-all-row">
           <label style="display:flex;align-items:center;gap:7px;">
             <input type="checkbox" id="inboundInboxSelectAll">
@@ -4231,5 +4249,5 @@ Thank you,
 </div>
 
 
-<script type="module" src="app.js?v=inbox-20261211-01"></script>
+<script type="module" src="app.js?v=search-20261211-01"></script>
 </body></html>

@@ -27557,6 +27557,55 @@ function vfRenderCommandCenterLateFees(student){
 }
 
 
+/* "@Gina-Malsed", "venmo.com/u/Gina-Malsed" or "Gina-Malsed" -> "Gina-Malsed". */
+function vfVenmoUsername(value){
+  return String(value||'')
+    .trim()
+    .replace(/^https?:\/\/(www\.)?venmo\.com\/(u\/)?/i,'')
+    .replace(/^@/,'')
+    .replace(/[/?#].*$/,'')
+    .trim();
+}
+
+/*
+ * A Venmo request for what a family owes, filled in and ready: the
+ * vendor taps Request in Venmo. Venmo's own link -- nothing is sent
+ * until they do, and VendorFlow never touches their Venmo account.
+ * With the parent's Venmo username saved, it is addressed to them too.
+ */
+function vfVenmoRequestLink(student,amount){
+  const params=new URLSearchParams({txn:'charge',audience:'private'});
+  const username=vfVenmoUsername(student?.parentVenmo);
+  if(username) params.set('recipients',username);
+  params.set('amount',Number(amount||0).toFixed(2));
+  const services=studentDirectoryServiceNames(student);
+  params.set(
+    'note',
+    `${[profile?.businessName,services.join(', ')].filter(Boolean).join(' - ')||'Balance due'} for ${student?.studentName||'your student'}`.slice(0,180)
+  );
+  return `https://venmo.com/?${params.toString()}`;
+}
+
+function vfRenderVenmoRequest(student,balance){
+  const box=$('#ccVenmoRequest');
+  if(!box) return;
+  if(!(Number(balance)>0.009)){
+    box.innerHTML='';
+    return;
+  }
+  const username=vfVenmoUsername(student.parentVenmo);
+  box.innerHTML=`
+    <a class="vf-venmo-request" href="${esc(vfVenmoRequestLink(student,balance))}" target="_blank" rel="noopener">
+      Request ${esc(money(balance))} on Venmo
+    </a>
+    <small class="muted">
+      ${username
+        ? `Opens Venmo with a request to @${esc(username)}, ready for you to send.`
+        : 'Opens Venmo with the amount and note filled in -- you pick the parent. Save their Venmo username under Personal &amp; family information to fill that in too.'}
+    </small>`;
+}
+
+
 function renderStudentCommandCenter(studentId){
 
   const student=students.find(s=>s.id===studentId);
@@ -27594,6 +27643,8 @@ function renderStudentCommandCenter(studentId){
 
   vfRenderCommandCenterLateFees(student);
 
+  vfRenderVenmoRequest(student,ccAccount.parentBalance);
+
   if($('#ccGradeStat')){
     $('#ccGradeStat').textContent=student.grade||'Not entered';
   }
@@ -27626,6 +27677,7 @@ function renderStudentCommandCenter(studentId){
   if($('#ccParentName'))$('#ccParentName').value=student.parentName||'';
   if($('#ccParentEmail'))$('#ccParentEmail').value=student.parentEmail||'';
   if($('#ccParentPhone'))$('#ccParentPhone').value=student.parentPhone||'';
+  if($('#ccParentVenmo'))$('#ccParentVenmo').value=student.parentVenmo||'';
   if($('#ccStudentAddress'))$('#ccStudentAddress').value=student.address||'';
   if($('#ccAlsoKnownAs'))$('#ccAlsoKnownAs').value=vfStudentAliasList(student).join(', ');
   if($('#ccNotEnrolled'))$('#ccNotEnrolled').checked=vfStudentIsNotEnrolled(student);
@@ -28238,6 +28290,10 @@ async function saveStudentCommandCenterProfile(){
     parentName:$('#ccParentName').value.trim(),
     parentEmail:$('#ccParentEmail').value.trim(),
     parentPhone:$('#ccParentPhone').value.trim(),
+    parentVenmo:
+      $('#ccParentVenmo')
+        ? vfVenmoUsername($('#ccParentVenmo').value)
+        : (current.parentVenmo||''),
     grade:$('#ccStudentGrade').value.trim(),
     address:$('#ccStudentAddress').value.trim(),
     alsoKnownAs:
@@ -43523,21 +43579,146 @@ function showPaymentDetail(
     }
 
 
+    ${
+      payment.transactionId
+        ? `<div class="vf-payment-detail-note"><small>Transaction ID</small><div>${esc(payment.transactionId)}</div></div>`
+        : ''
+    }
+
     <div class="vf-payment-evidence-note">
       <strong>Evidence available:</strong>
       VendorFlow's saved transaction record.
       ${
-        payment.pdfObjectKey ||
-        payment.receiptObjectKey ||
-        payment.proofObjectKey
-          ? ' Original documentation is also attached to this record.'
-          : ' No receipt or original payment document is currently attached.'
+        payment.inboundEmailId || payment.source==='VendorFlow Email'
+          ? ' This payment came from an email you forwarded -- the original is below.'
+          : (
+              payment.pdfObjectKey ||
+              payment.receiptObjectKey ||
+              payment.proofObjectKey
+                ? ' Original documentation is also attached to this record.'
+                : ' No receipt or original payment document is currently attached.'
+            )
       }
     </div>
+
+    ${
+      payment.inboundEmailId || payment.source==='VendorFlow Email'
+        ? '<div id="vfPaymentSourceEmail" class="vf-payment-source-email"><span class="vf-spinner" aria-hidden="true"></span> Finding the original email&hellip;</div>'
+        : ''
+    }
   `;
 
 
   show(modal);
+
+  if(payment.inboundEmailId || payment.source==='VendorFlow Email'){
+    vfShowPaymentSourceEmail(payment);
+  }
+}
+
+
+/*
+ * The email a payment came from -- its proof -- shown right in the
+ * payment, so the payment and the email that prove it are one record.
+ */
+async function vfShowPaymentSourceEmail(payment){
+
+  const box=$('#vfPaymentSourceEmail');
+  if(!box) return;
+
+  try{
+
+    const token=await user.getIdToken();
+    const response=
+      await fetch(
+        `${VENDORFLOW_API}/payments/source-email?paymentId=${encodeURIComponent(payment.id)}`,
+        {headers:{Authorization:`Bearer ${token}`}}
+      );
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok) throw new Error(data.error||'Could not find the email.');
+
+    if($('#vfPaymentSourceEmail')!==box) return;
+
+    const email=data.email;
+
+    if(!email){
+      box.innerHTML='<p class="muted">The original email for this payment could not be found.</p>';
+      return;
+    }
+
+    box.innerHTML=`
+      <div class="eyebrow">Original email</div>
+      <strong>${esc(email.subject||'(No subject)')}</strong>
+      <div class="meta">From ${esc(email.sender||'unknown sender')} &middot; ${esc(inboundInboxDate(email.receivedAt))}${email.transactionId ? ` &middot; Transaction ID ${esc(email.transactionId)}` : ''}</div>
+      <details>
+        <summary>Show the email</summary>
+        <pre class="vf-payment-source-body">${esc(email.bodyText||'')}</pre>
+      </details>
+    `;
+
+  }catch(error){
+    if($('#vfPaymentSourceEmail')===box){
+      box.innerHTML=`<p class="muted">${esc(error.message||'Could not find the email.')}</p>`;
+    }
+  }
+}
+
+
+/*
+ * Payments made from an email before payments kept a link to it get
+ * the link (and their transaction number, for searching) once.
+ */
+let vfPaymentSourcesLinking=false;
+
+async function vfLinkOlderPaymentsToEmails(){
+  if(vfPaymentSourcesLinking || !user || profile?.paymentSourcesLinkedAt) return;
+  if(!payments.some(payment=>payment.source==='VendorFlow Email' && !payment.inboundEmailId)) return;
+  vfPaymentSourcesLinking=true;
+  try{
+    const token=await user.getIdToken();
+    const response=
+      await fetch(`${VENDORFLOW_API}/payments/link-source-emails`,{
+        method:'POST',
+        headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},
+        body:'{}'
+      });
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok) throw new Error(data.error||'link failed');
+    await setDoc(doc(db,'vendors',user.uid),{paymentSourcesLinkedAt:serverTimestamp()},{merge:true});
+    profile={...profile,paymentSourcesLinkedAt:new Date()};
+    if(Number(data.linked)>0){
+      payments=await getList('payments');
+      renderRecords();
+    }
+  }catch(error){
+    console.error('VendorFlow could not link older payments to their emails:',error);
+  }finally{
+    vfPaymentSourcesLinking=false;
+  }
+}
+
+
+/* Words typed in the Payments search box: every word must appear somewhere in the payment. */
+function vfPaymentMatchesSearch(payment,query){
+  const words=String(query||'').toLowerCase().split(/\s+/).filter(Boolean);
+  if(!words.length) return true;
+  const amount=Number(payment.amount||0);
+  const haystack=[
+    payment.payer,payment.student,payment.parentName,payment.parentEmail,
+    payment.className,payment.method,payment.memo,payment.note,
+    payment.transactionId,payment.date,payment.source,payment.transactionType,
+    amount.toFixed(2),`$${amount.toFixed(2)}`,String(amount)
+  ].map(value=>String(value||'').toLowerCase()).join(' | ');
+  return words.every(word=>haystack.includes(word.replace(/^\$/,'')) || haystack.includes(word));
+}
+
+
+if($('#paymentSearch')){
+  let vfPaymentSearchTimer=null;
+  $('#paymentSearch').oninput=()=>{
+    clearTimeout(vfPaymentSearchTimer);
+    vfPaymentSearchTimer=setTimeout(renderRecords,150);
+  };
 }
 
 
@@ -43569,9 +43750,24 @@ function renderRecords(){
 
   renderVault();
 
+  const vfPaymentQuery=
+    String($('#paymentSearch')?.value||'').trim();
+
+  const vfShownPayments=
+    payments.filter(payment=>vfPaymentMatchesSearch(payment,vfPaymentQuery));
+
+  if($('#paymentSearchCount')){
+    $('#paymentSearchCount').textContent=
+      vfPaymentQuery
+        ? `${vfShownPayments.length} of ${payments.length} payments`
+        : '';
+  }
+
+  vfLinkOlderPaymentsToEmails();
+
   $('#paymentList').innerHTML=
-    payments.length
-    ? payments.map(d=>
+    vfShownPayments.length
+    ? vfShownPayments.map(d=>
         `<div
           class="record vf-payment-record"
           data-payment-id="${esc(d.id)}"
@@ -43581,10 +43777,14 @@ function renderRecords(){
           <strong>$${Number(d.amount).toFixed(2)} — ${esc(d.payer||d.student)}</strong>
           <div class="meta">${esc(d.date)} · ${d.transactionType==='Refund'
           ? '<strong class="vf-refund-label">REFUND</strong> · '
-          : ''}${esc(d.method)} · ${esc(d.student)}${d.parentName?' · Parent: '+esc(d.parentName):''}${d.className?' · '+esc(d.className):''}</div>
+          : ''}${esc(d.method)} · ${esc(d.student)}${d.parentName?' · Parent: '+esc(d.parentName):''}${d.className?' · '+esc(d.className):''}${d.transactionId?' · ID '+esc(d.transactionId):''}${d.inboundEmailId||d.source==='VendorFlow Email'?' · <span class="vf-payment-email-tag">from email</span>':''}</div>
         </div>`
       ).join('')
-    : '<div class="empty">No payments yet.</div>';
+    : (
+        payments.length
+          ? '<div class="empty">No payments match that search.</div>'
+          : '<div class="empty">No payments yet.</div>'
+      );
 
   const visibleCertificates=
     certs.filter(
@@ -51655,6 +51855,71 @@ function vfInboxStatusInfo(message){
     : {group:'done',label:status ? `Done \u2014 ${status.toLowerCase()}` : 'Done',meaning:String(message?.detail||'').trim()||'Nothing left to do.'};
 }
 
+/* Search and filter (Email Inbox). */
+let vfInboxArchivedForSearch=[];
+let vfInboxSameEmailFingerprint='';
+
+function vfInboxSearchActive(){
+  return Boolean(
+    String($('#inboundInboxSearch')?.value||'').trim() ||
+    ($('#inboundInboxFilter')?.value||'all')!=='all' ||
+    vfInboxSameEmailFingerprint
+  );
+}
+
+function vfInboxMatches(message){
+  if(vfInboxSameEmailFingerprint){
+    return String(message.emailFingerprint||'')===vfInboxSameEmailFingerprint;
+  }
+  const filter=$('#inboundInboxFilter')?.value||'all';
+  if(filter!=='all' && vfInboxStatusInfo(message).group!==filter){
+    return false;
+  }
+  const words=String($('#inboundInboxSearch')?.value||'').toLowerCase().split(/\s+/).filter(Boolean);
+  if(!words.length) return true;
+  const haystack=[
+    message.subject,message.sender,message.bodyText,message.payer,message.studentName,
+    message.memo,message.serviceName,message.charterSchool,message.certificateNumber,
+    message.status,message.detail,vfInboxStatusInfo(message).label,
+    message.amount ? Number(message.amount).toFixed(2) : ''
+  ].map(value=>String(value||'').toLowerCase()).join(' | ');
+  return words.every(word=>haystack.includes(word));
+}
+
+/* The list on screen: the inbox, plus Archived when asked, narrowed by the search and filter. */
+function vfInboxVisibleMessages(){
+  const includeArchived=
+    !inboundInboxShowArchived &&
+    (vfInboxSameEmailFingerprint || $('#inboundInboxIncludeArchived')?.checked);
+  const pool=
+    includeArchived
+      ? [
+          ...inboundInboxMessages,
+          ...vfInboxArchivedForSearch
+            .filter(item=>!inboundInboxMessages.some(message=>message.id===item.id))
+            .map(item=>({...item,archived:true}))
+        ]
+      : inboundInboxMessages;
+  return pool
+    .filter(vfInboxMatches)
+    .sort((a,b)=>String(b.receivedAt||'').localeCompare(String(a.receivedAt||'')));
+}
+
+async function vfLoadArchivedForSearch(){
+  try{
+    const token=await user.getIdToken();
+    const response=
+      await fetch(`${VENDORFLOW_API}/inbound/inbox?archived=true`,{headers:{Authorization:`Bearer ${token}`}});
+    const data=await response.json().catch(()=>({}));
+    if(response.ok){
+      vfInboxArchivedForSearch=Array.isArray(data.messages) ? data.messages : [];
+    }
+  }catch(error){
+    console.error('VendorFlow could not load archived emails for search:',error);
+  }
+  renderInboundInbox();
+}
+
 /* Emails moved to Archived on the last load because their notification was handled. */
 let vfInboxAutoArchivedCount=0;
 
@@ -51829,8 +52094,35 @@ function renderInboundInbox(){
   }
 
 
+  const vfShownInbox=
+    vfInboxVisibleMessages();
+
+  const vfSearchNote=$('#inboundInboxSearchNote');
+  if(vfSearchNote){
+    vfSearchNote.innerHTML=
+      vfInboxSameEmailFingerprint
+        ? `Showing every entry for one email (${vfShownInbox.length}). <button type="button" class="linkbtn vf-inline-link" id="vfInboxClearSame">Show all emails</button>`
+        : vfInboxSearchActive()
+          ? `${vfShownInbox.length} matching email${vfShownInbox.length===1 ? '' : 's'}.`
+          : '';
+    const clear=$('#vfInboxClearSame');
+    if(clear){
+      clear.onclick=()=>{
+        vfInboxSameEmailFingerprint='';
+        renderInboundInbox();
+      };
+    }
+  }
+
+  if(!vfShownInbox.length){
+    list.innerHTML=
+      '<div class="vf-inbox-empty"><strong>No emails match.</strong><p>Try other words, another label, or tick "Include archived".</p></div>';
+    updateInboxBulkArchiveUI();
+    return;
+  }
+
   list.innerHTML=
-    inboundInboxMessages
+    vfShownInbox
       .map(message=>{
 
         const classification=
@@ -52160,6 +52452,20 @@ function renderInboundInbox(){
               </span>
 
               ${
+                statusInfo.group==='skipped' &&
+                message.emailFingerprint &&
+                !vfInboxSameEmailFingerprint
+                  ? `<button type="button" class="vf-inbox-tag vf-inbox-tag-button vf-inbox-state-waiting" data-inbox-same="${inboundInboxEscape(message.emailFingerprint)}" title="Show every entry VendorFlow has for this same email, archived ones included">Show the newer entry &rarr;</button>`
+                  : ''
+              }
+
+              ${
+                message.archived && !inboundInboxShowArchived
+                  ? '<span class="vf-inbox-tag vf-inbox-state-skipped">Archived</span>'
+                  : ''
+              }
+
+              ${
                 message.reviewId && statusInfo.group==='waiting'
                   ? `
                     <button
@@ -52367,10 +52673,12 @@ function updateInboxBulkArchiveUI(){
 
   if(selectAll){
 
+    const visibleIds=
+      vfInboxVisibleMessages().map(message=>message.id);
+
     selectAll.checked=
-      inboundInboxMessages.length>0 &&
-      inboundInboxSelectedIds.size===
-        inboundInboxMessages.length;
+      visibleIds.length>0 &&
+      visibleIds.every(id=>inboundInboxSelectedIds.has(id));
   }
 }
 
@@ -52787,7 +53095,7 @@ if($('#inboundInboxSelectAll')){
       inboundInboxSelectedIds=
         event.target.checked
           ? new Set(
-              inboundInboxMessages.map(
+              vfInboxVisibleMessages().map(
                 message=>message.id
               )
             )
@@ -52805,6 +53113,49 @@ if($('#archiveSelectedInboxEmails')){
         [...inboundInboxSelectedIds],
         !inboundInboxShowArchived
       );
+}
+
+if($('#inboundInboxSearch')){
+  let vfInboxSearchTimer=null;
+  $('#inboundInboxSearch').oninput=()=>{
+    clearTimeout(vfInboxSearchTimer);
+    vfInboxSearchTimer=setTimeout(()=>{
+      vfInboxSameEmailFingerprint='';
+      renderInboundInbox();
+    },150);
+  };
+}
+
+if($('#inboundInboxFilter')){
+  $('#inboundInboxFilter').onchange=()=>{
+    vfInboxSameEmailFingerprint='';
+    renderInboundInbox();
+  };
+}
+
+if($('#inboundInboxIncludeArchived')){
+  $('#inboundInboxIncludeArchived').onchange=()=>{
+    if($('#inboundInboxIncludeArchived').checked){
+      vfLoadArchivedForSearch();
+    }else{
+      renderInboundInbox();
+    }
+  };
+}
+
+if($('#inboundInboxList')){
+  $('#inboundInboxList').addEventListener('click',event=>{
+    const button=event.target.closest('[data-inbox-same]');
+    if(!button) return;
+    event.preventDefault();
+    vfInboxSameEmailFingerprint=button.dataset.inboxSame;
+    $('#inboxView')?.scrollIntoView?.({block:'start'});
+    if(!vfInboxArchivedForSearch.length){
+      vfLoadArchivedForSearch();
+    }else{
+      renderInboundInbox();
+    }
+  });
 }
 
 if($('#archiveFinishedInboxEmails')){
