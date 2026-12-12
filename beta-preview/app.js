@@ -2867,6 +2867,7 @@ async function vfRefreshAllOnce(){
   try{
     await vfRefreshAllNow();
   }finally{
+    vfNotificationsLoaded=true;
     vfNotificationsChecking=Math.max(0,vfNotificationsChecking-1);
     vfLastFullRefreshAt=Date.now();
     if(!vfNotificationsChecking){
@@ -2876,6 +2877,30 @@ async function vfRefreshAllOnce(){
 }
 
 async function vfRefreshAllNow(){
+
+  /*
+   * The Actions log grows with every action and is the biggest list,
+   * but only the Actions page and a student's history show it. It
+   * loads alongside everything else instead of in front of it.
+   */
+  const vfHistoryStartedAt=Date.now()-60000;
+
+  const vfHistoryLoad=
+    getList('history')
+      .then(list=>{
+        /* Keep anything logged while it was loading. */
+        const loaded=new Set(list.map(item=>item.id));
+        history=[
+          ...history.filter(item=>item?.id && !loaded.has(item.id) && Number(item.createdAt?.toMillis?.()||0)>vfHistoryStartedAt),
+          ...list
+        ];
+        return history;
+      })
+      .catch(error=>{
+        console.error('VendorFlow could not load the Actions log:',error);
+        return history;
+      });
+
   classes=await getList('classes',false);
 
   await repairRosterCoreLinksOnce();
@@ -2897,8 +2922,7 @@ async function vfRefreshAllNow(){
     expensesResult,
     incomeResult,
     recurrencesResult,
-    ignoredPayerVendorSnap,
-    historyResult
+    ignoredPayerVendorSnap
   ]=await Promise.all([
     getList('students',false),
     getList('services',false),
@@ -2908,8 +2932,7 @@ async function vfRefreshAllNow(){
     getList('expenses'),
     getList('income'),
     getList('recurrences',false),
-    getDoc(vendorDoc()),
-    getList('history')
+    getDoc(vendorDoc())
   ]);
 
   students=studentsResult;
@@ -2920,7 +2943,6 @@ async function vfRefreshAllNow(){
   expenses=expensesResult;
   income=incomeResult;
   recurrences=recurrencesResult;
-  history=historyResult;
 
   const ignoredPayerVendorData=
     ignoredPayerVendorSnap.exists()
@@ -2948,6 +2970,21 @@ async function vfRefreshAllNow(){
     getList('review'),
     getList('vaultFiles')
   ]);
+
+  /*
+   * The notifications can be used now. The daily jobs below (invoices,
+   * reminders, late fees, matching payments) used to hold every card
+   * greyed out until all of them finished -- on a busy account that
+   * was a long wait, and if any job failed the cards never woke up,
+   * so Approve looked dead. The jobs carry on behind the "Checking
+   * for new tasks" note and add or remove cards as they finish.
+   */
+  reviews=
+    vfWithDerivedReviews(reviews);
+
+  vfNotificationsLoaded=true;
+
+  renderReviews();
 
   const createdInvoices=
     await createDueInvoices();
@@ -3057,6 +3094,8 @@ async function vfRefreshAllNow(){
     vfWithDerivedReviews(reviews);
 
   vfNotificationsLoaded=true;
+
+  await vfHistoryLoad;
 
   renderAll();
 }
@@ -9043,9 +9082,15 @@ async function vfCreateInvoiceForCertificateNow(cert,options={}){
 
         try{
 
+          /*
+           * Runs inside the full refresh. Sending must not wait for a
+           * refresh of its own -- that one waits for this one, and the
+           * app froze -- nor stop for a pop-up.
+           */
           await sendInvoiceThroughVendorFlow(
             invoiceForAutoSend,
-            autoSendFields
+            autoSendFields,
+            {automatic:true}
           );
 
           vfEmailedNow=true;
@@ -9495,7 +9540,8 @@ async function openInvoicePdf(
 
 async function sendInvoiceThroughVendorFlow(
   invoice,
-  overrides
+  overrides,
+  options={}
 ){
 
     if(!user || !invoice){
@@ -9795,6 +9841,10 @@ async function sendInvoiceThroughVendorFlow(
     }
   );
 
+
+  if(options.automatic){
+    return;
+  }
 
   await refreshAll();
 
@@ -38325,12 +38375,17 @@ async function queueLateFeeChargeApprovals(){
     const todayMs=Date.now();
     let queued=0;
 
+    /* Same test vfWithdrawCoveredReminders uses, so a card is never added and taken down on every refresh. */
+    const funding=
+      expectedObligationFunding();
+
     for(const obligation of obligations){
 
       if(obligation.deleted)continue;
       if(obligation.lateFeeApplied)continue;
       if(obligation.lateFeeWaived)continue;
       if(!obligation.lateFeeDate)continue;
+      if(vfReminderAmountOwed(obligation,funding)<=0.009)continue;
 
       const feeMs=
         new Date(`${obligation.lateFeeDate}T00:00:00`).getTime();
@@ -43669,11 +43724,13 @@ async function vfShowPaymentSourceEmail(payment){
  * the link (and their transaction number, for searching) once.
  */
 let vfPaymentSourcesLinking=false;
+let vfPaymentSourcesTried=false;
 
 async function vfLinkOlderPaymentsToEmails(){
-  if(vfPaymentSourcesLinking || !user || profile?.paymentSourcesLinkedAt) return;
+  if(vfPaymentSourcesLinking || vfPaymentSourcesTried || !user || profile?.paymentSourcesLinkedAt) return;
   if(!payments.some(payment=>payment.source==='VendorFlow Email' && !payment.inboundEmailId)) return;
   vfPaymentSourcesLinking=true;
+  vfPaymentSourcesTried=true;
   try{
     const token=await user.getIdToken();
     const response=
@@ -47038,6 +47095,7 @@ let vfNotificationsLoaded=false;
 let vfNotificationsChecking=0;
 let vfLastFullRefreshAt=0;
 let vfLiveNotificationsStop=null;
+let vfLiveRenderTimer=null;
 let vfKnownStoredReviewIds=null;
 
 function vfShowCheckingState(){
@@ -47096,8 +47154,15 @@ function vfStartLiveNotifications(){
               : [];
           vfKnownStoredReviewIds=ids;
           reviews=vfWithDerivedReviews(stored);
-          renderReviews();
-          vfDropInboxEmailsWithHandledNotifications(stored);
+          /*
+           * A refresh adds and removes many cards one by one; each used
+           * to redraw the whole list. Now one redraw per burst.
+           */
+          clearTimeout(vfLiveRenderTimer);
+          vfLiveRenderTimer=setTimeout(()=>{
+            renderReviews();
+            vfDropInboxEmailsWithHandledNotifications(stored);
+          },150);
           if(arrived.length && vfNotificationsLoaded){
             const first=arrived[0];
             toast(
@@ -47351,7 +47416,11 @@ function renderReviews(force){
                   data-roster-review="${esc(rosterBehind.emailId)}">
                   Review roster update
                 </button>
-                ${sourceButton}
+                ${
+                  review.inboundEmailId
+                    ? `<button type="button" class="vf-secondary-button" data-open-review-email="${esc(review.inboundEmailId)}">Open Source Email</button>`
+                    : ''
+                }
                 <button
                   type="button"
                   class="vf-secondary-button"
