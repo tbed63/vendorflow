@@ -2867,6 +2867,7 @@ async function vfRefreshAllOnce(){
   try{
     await vfRefreshAllNow();
   }finally{
+    vfNotificationsLoaded=true;
     vfNotificationsChecking=Math.max(0,vfNotificationsChecking-1);
     vfLastFullRefreshAt=Date.now();
     if(!vfNotificationsChecking){
@@ -2876,6 +2877,30 @@ async function vfRefreshAllOnce(){
 }
 
 async function vfRefreshAllNow(){
+
+  /*
+   * The Actions log grows with every action and is the biggest list,
+   * but only the Actions page and a student's history show it. It
+   * loads alongside everything else instead of in front of it.
+   */
+  const vfHistoryStartedAt=Date.now()-60000;
+
+  const vfHistoryLoad=
+    getList('history')
+      .then(list=>{
+        /* Keep anything logged while it was loading. */
+        const loaded=new Set(list.map(item=>item.id));
+        history=[
+          ...history.filter(item=>item?.id && !loaded.has(item.id) && Number(item.createdAt?.toMillis?.()||0)>vfHistoryStartedAt),
+          ...list
+        ];
+        return history;
+      })
+      .catch(error=>{
+        console.error('VendorFlow could not load the Actions log:',error);
+        return history;
+      });
+
   classes=await getList('classes',false);
 
   await repairRosterCoreLinksOnce();
@@ -2897,8 +2922,7 @@ async function vfRefreshAllNow(){
     expensesResult,
     incomeResult,
     recurrencesResult,
-    ignoredPayerVendorSnap,
-    historyResult
+    ignoredPayerVendorSnap
   ]=await Promise.all([
     getList('students',false),
     getList('services',false),
@@ -2908,8 +2932,7 @@ async function vfRefreshAllNow(){
     getList('expenses'),
     getList('income'),
     getList('recurrences',false),
-    getDoc(vendorDoc()),
-    getList('history')
+    getDoc(vendorDoc())
   ]);
 
   students=studentsResult;
@@ -2920,7 +2943,6 @@ async function vfRefreshAllNow(){
   expenses=expensesResult;
   income=incomeResult;
   recurrences=recurrencesResult;
-  history=historyResult;
 
   const ignoredPayerVendorData=
     ignoredPayerVendorSnap.exists()
@@ -2948,6 +2970,21 @@ async function vfRefreshAllNow(){
     getList('review'),
     getList('vaultFiles')
   ]);
+
+  /*
+   * The notifications can be used now. The daily jobs below (invoices,
+   * reminders, late fees, matching payments) used to hold every card
+   * greyed out until all of them finished -- on a busy account that
+   * was a long wait, and if any job failed the cards never woke up,
+   * so Approve looked dead. The jobs carry on behind the "Checking
+   * for new tasks" note and add or remove cards as they finish.
+   */
+  reviews=
+    vfWithDerivedReviews(reviews);
+
+  vfNotificationsLoaded=true;
+
+  renderReviews();
 
   const createdInvoices=
     await createDueInvoices();
@@ -3057,6 +3094,8 @@ async function vfRefreshAllNow(){
     vfWithDerivedReviews(reviews);
 
   vfNotificationsLoaded=true;
+
+  await vfHistoryLoad;
 
   renderAll();
 }
@@ -43669,11 +43708,13 @@ async function vfShowPaymentSourceEmail(payment){
  * the link (and their transaction number, for searching) once.
  */
 let vfPaymentSourcesLinking=false;
+let vfPaymentSourcesTried=false;
 
 async function vfLinkOlderPaymentsToEmails(){
-  if(vfPaymentSourcesLinking || !user || profile?.paymentSourcesLinkedAt) return;
+  if(vfPaymentSourcesLinking || vfPaymentSourcesTried || !user || profile?.paymentSourcesLinkedAt) return;
   if(!payments.some(payment=>payment.source==='VendorFlow Email' && !payment.inboundEmailId)) return;
   vfPaymentSourcesLinking=true;
+  vfPaymentSourcesTried=true;
   try{
     const token=await user.getIdToken();
     const response=
