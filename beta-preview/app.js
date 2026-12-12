@@ -9082,9 +9082,15 @@ async function vfCreateInvoiceForCertificateNow(cert,options={}){
 
         try{
 
+          /*
+           * Runs inside the full refresh. Sending must not wait for a
+           * refresh of its own -- that one waits for this one, and the
+           * app froze -- nor stop for a pop-up.
+           */
           await sendInvoiceThroughVendorFlow(
             invoiceForAutoSend,
-            autoSendFields
+            autoSendFields,
+            {automatic:true}
           );
 
           vfEmailedNow=true;
@@ -9534,7 +9540,8 @@ async function openInvoicePdf(
 
 async function sendInvoiceThroughVendorFlow(
   invoice,
-  overrides
+  overrides,
+  options={}
 ){
 
     if(!user || !invoice){
@@ -9834,6 +9841,10 @@ async function sendInvoiceThroughVendorFlow(
     }
   );
 
+
+  if(options.automatic){
+    return;
+  }
 
   await refreshAll();
 
@@ -38364,12 +38375,17 @@ async function queueLateFeeChargeApprovals(){
     const todayMs=Date.now();
     let queued=0;
 
+    /* Same test vfWithdrawCoveredReminders uses, so a card is never added and taken down on every refresh. */
+    const funding=
+      expectedObligationFunding();
+
     for(const obligation of obligations){
 
       if(obligation.deleted)continue;
       if(obligation.lateFeeApplied)continue;
       if(obligation.lateFeeWaived)continue;
       if(!obligation.lateFeeDate)continue;
+      if(vfReminderAmountOwed(obligation,funding)<=0.009)continue;
 
       const feeMs=
         new Date(`${obligation.lateFeeDate}T00:00:00`).getTime();
@@ -47079,6 +47095,7 @@ let vfNotificationsLoaded=false;
 let vfNotificationsChecking=0;
 let vfLastFullRefreshAt=0;
 let vfLiveNotificationsStop=null;
+let vfLiveRenderTimer=null;
 let vfKnownStoredReviewIds=null;
 
 function vfShowCheckingState(){
@@ -47137,8 +47154,15 @@ function vfStartLiveNotifications(){
               : [];
           vfKnownStoredReviewIds=ids;
           reviews=vfWithDerivedReviews(stored);
-          renderReviews();
-          vfDropInboxEmailsWithHandledNotifications(stored);
+          /*
+           * A refresh adds and removes many cards one by one; each used
+           * to redraw the whole list. Now one redraw per burst.
+           */
+          clearTimeout(vfLiveRenderTimer);
+          vfLiveRenderTimer=setTimeout(()=>{
+            renderReviews();
+            vfDropInboxEmailsWithHandledNotifications(stored);
+          },150);
           if(arrived.length && vfNotificationsLoaded){
             const first=arrived[0];
             toast(
@@ -47392,7 +47416,11 @@ function renderReviews(force){
                   data-roster-review="${esc(rosterBehind.emailId)}">
                   Review roster update
                 </button>
-                ${sourceButton}
+                ${
+                  review.inboundEmailId
+                    ? `<button type="button" class="vf-secondary-button" data-open-review-email="${esc(review.inboundEmailId)}">Open Source Email</button>`
+                    : ''
+                }
                 <button
                   type="button"
                   class="vf-secondary-button"
