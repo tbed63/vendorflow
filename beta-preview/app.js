@@ -2871,6 +2871,7 @@ async function vfRefreshAllOnce(){
     vfNotificationsChecking=Math.max(0,vfNotificationsChecking-1);
     vfLastFullRefreshAt=Date.now();
     if(!vfNotificationsChecking){
+      reviews=vfWithDerivedReviews(vfCurrentStoredReviews(reviews));
       renderReviews();
     }
   }
@@ -3091,7 +3092,7 @@ async function vfRefreshAllNow(){
     /* The daily jobs above may have reloaded the stored cards, which
      drops the worked-out ones -- put them back before drawing. */
     reviews=
-    vfWithDerivedReviews(reviews);
+    vfWithDerivedReviews(vfCurrentStoredReviews(reviews));
 
   vfNotificationsLoaded=true;
 
@@ -47096,6 +47097,21 @@ let vfNotificationsChecking=0;
 let vfLastFullRefreshAt=0;
 let vfLiveNotificationsStop=null;
 let vfLiveRenderTimer=null;
+
+/*
+ * The notifications as they are right now, from the live listener.
+ * A refresh reads the list once at its start; cards can be approved
+ * while it is still running, so it must not draw its old copy back
+ * (an approved card came back, and approving it again would record
+ * the payment twice).
+ */
+let vfLatestStoredReviews=null;
+
+function vfCurrentStoredReviews(fallback){
+  return vfLiveNotificationsStop && Array.isArray(vfLatestStoredReviews)
+    ? vfLatestStoredReviews
+    : fallback;
+}
 let vfKnownStoredReviewIds=null;
 
 function vfShowCheckingState(){
@@ -47153,6 +47169,7 @@ function vfStartLiveNotifications(){
               ? stored.filter(item=>!vfKnownStoredReviewIds.has(item.id))
               : [];
           vfKnownStoredReviewIds=ids;
+          vfLatestStoredReviews=stored;
           reviews=vfWithDerivedReviews(stored);
           /*
            * A refresh adds and removes many cards one by one; each used
@@ -49626,6 +49643,18 @@ async function approveEmailProposal(
     return;
   }
 
+  /* Already approved or dismissed (an old copy of the list on screen): never record it twice. */
+  if(
+    vfLiveNotificationsStop &&
+    Array.isArray(vfLatestStoredReviews) &&
+    !vfLatestStoredReviews.some(item=>item.id===reviewId)
+  ){
+    reviews=vfWithDerivedReviews(vfLatestStoredReviews);
+    renderReviews();
+    toast('That one was already handled -- nothing was added twice.');
+    return;
+  }
+
   const itemType=
     overrideType ||
     vfProposalType(review);
@@ -49850,7 +49879,15 @@ async function approveEmailProposal(
       data.outcome==='created' ||
       data.outcome==='repaired'
     ){
-      toast('Approved.');
+      toast(
+        data.itemType==='income'
+          ? `Approved -- ${money(data.amount||0)} added to Income/Expenses.`
+          : data.itemType==='payment'
+            ? `Approved -- ${money(data.amount||0)} payment recorded for ${data.studentName||'the student'}.`
+            : 'Approved.'
+      );
+    }else if(data.already){
+      toast('This email was already approved -- nothing was added twice.');
     }else{
       toast('That looked like a duplicate -- check Needs Review.');
     }
